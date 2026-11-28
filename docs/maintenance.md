@@ -8,7 +8,11 @@
 
 `ember-maintenance` 是独立的 Cron Worker，每 6 小时运行一次。仓库同步不再触发每日 Pages 构建。第一次部署后，所有者可以在「后台 → 项目 → 同步 GitHub 数据」立即触发同步，并查看成功时间、仓库数量和失败原因。任务有互斥锁及 5 分钟冷却，避免重复请求。
 
-贡献图来自现有的公开贡献数据服务；仓库和 Release 来自 GitHub 公开 REST API。无需 GitHub 写入权限或新增 GitHub Token。
+贡献图来自现有的公开贡献数据服务；仓库和 Release 来自 GitHub 公开 REST API。仓库 API 复用站点已有 GitHub OAuth 应用的 client ID/secret，以服务端 Basic 认证读取公开数据，避免 Cloudflare 共享出口的匿名额度耗尽。无需 GitHub 仓库写入权限或新增个人 Token，认证信息不发送给贡献服务，也不跟随重定向。
+
+Cron Worker 通过 `/api/internal/github-sync` 请求 Pages 执行同步，让 GitHub OAuth 应用密钥只保留在站点服务端。两端需使用相同的独立随机 Secret `GITHUB_SYNC_SECRET`；不能使用 `SESSION_SECRET` 代替。浏览器会话不能授权该内部接口，手动同步仍只允许 owner。
+
+首次部署前，分别通过 `wrangler pages secret put GITHUB_SYNC_SECRET --project-name ember-space` 与 `wrangler secret put GITHUB_SYNC_SECRET --config workers/wrangler.jsonc` 安全录入同一口令。该密钥不写入配置文件或日志。
 
 本地检查 Worker（不会发布）：
 

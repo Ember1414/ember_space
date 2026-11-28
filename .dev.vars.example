@@ -5,3 +5,5 @@ SESSION_SECRET=replace-with-a-different-random-local-session-secret
 # 留空时登录页不显示 GitHub 入口，功能自动隐藏。
 GITHUB_CLIENT_ID=
 GITHUB_CLIENT_SECRET=
+# Cron Worker 与 Pages 服务之间独立的随机口令；两端配置相同值。
+GITHUB_SYNC_SECRET=

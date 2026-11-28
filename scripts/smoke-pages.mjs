@@ -518,6 +518,9 @@ async function runSmoke(baseUrl, fixture, maintenanceUrl, runtimeDirectory, stat
     expectStatus(status, 200, 'owner sync status');
     assert.ok(status.data.status.repositoriesSyncedAt, 'Sync status lost the snapshot time.');
     expectStatus(await request(baseUrl, '/api/projects/sync', { method: 'POST', cookie: owner.cookie, csrf: owner.csrf }), 429, 'recent sync cooldown');
+    expectStatus(await request(baseUrl, '/api/internal/github-sync', {method:'POST'}), 401, 'anonymous machine sync rejected');
+    expectStatus(await request(baseUrl, '/api/internal/github-sync', {method:'POST',cookie:owner.cookie,csrf:owner.csrf}), 401, 'owner session is not a machine credential');
+    expectStatus(await request(baseUrl, '/api/internal/github-sync', {method:'POST',headers:{'x-ember-sync-token':fixture.syncSecret}}), 429, 'authenticated machine sync respects cooldown');
     expectStatus(await request(baseUrl, '/api/health', { cookie: editor.cookie }), 403, 'editor runtime health');
     const health = await request(baseUrl, '/api/health', { cookie: owner.cookie });
     expectStatus(health, 200, 'owner runtime health');
@@ -1115,6 +1118,7 @@ async function main() {
     runId,
     setupKey: randomSecret(24),
     sessionSecret: randomSecret(48),
+    syncSecret: randomSecret(48),
     ownerEmail: `owner-${runId}@example.test`,
     ownerDisplayName: `Smoke Owner ${runId}`,
     ownerPassword: `Owner-${randomSecret(18)}!1a`,
@@ -1150,7 +1154,7 @@ async function main() {
   await cp(join(projectRoot, 'search-migrations'), join(temporaryDirectory, 'search-migrations'), { recursive: true });
   await writeFile(
     envFile,
-    `INITIAL_SETUP_KEY=${fixture.setupKey}\nSESSION_SECRET=${fixture.sessionSecret}\nENVIRONMENT=production\n`,
+    `INITIAL_SETUP_KEY=${fixture.setupKey}\nSESSION_SECRET=${fixture.sessionSecret}\nGITHUB_SYNC_SECRET=${fixture.syncSecret}\nENVIRONMENT=production\n`,
     { encoding: 'utf8', mode: 0o600 },
   );
 

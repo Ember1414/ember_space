@@ -62,6 +62,7 @@ export interface RuntimeEnv {
   SESSION_SECRET?: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
+  GITHUB_SYNC_SECRET?: string;
 }
 
 export interface PostSummary {
@@ -163,6 +164,7 @@ export function runtimeEnv(_locals?: unknown): RuntimeEnv {
     SESSION_SECRET: configuredEnv.SESSION_SECRET,
     GITHUB_CLIENT_ID: configuredEnv.GITHUB_CLIENT_ID,
     GITHUB_CLIENT_SECRET: configuredEnv.GITHUB_CLIENT_SECRET,
+    GITHUB_SYNC_SECRET: configuredEnv.GITHUB_SYNC_SECRET,
   };
 }
 

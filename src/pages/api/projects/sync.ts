@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { authorizeRead, authorizeWrite, errorResponse, json } from '../../../lib/auth/http';
-import { getGitHubSyncStatus, syncGitHub, SyncBusyError } from '../../../lib/github-sync';
+import { getGitHubSyncStatus, githubSyncFetcher, syncGitHub, SyncBusyError } from '../../../lib/github-sync';
 
 export const prerender = false;
 
@@ -15,7 +15,7 @@ export const POST: APIRoute = async (context) => {
   const auth = await authorizeWrite(context, 'owner');
   if (auth instanceof Response) return auth;
   try {
-    await syncGitHub(auth.db);
+    await syncGitHub(auth.db, githubSyncFetcher(auth.env));
     return json({ status: await getGitHubSyncStatus(auth.db) });
   } catch (error) {
     if (error instanceof SyncBusyError) return errorResponse(429, error.message);

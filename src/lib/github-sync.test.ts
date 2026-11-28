@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { D1DatabaseLike, D1PreparedStatementLike } from './db';
-import { fetchRepositories, getGitHubCatalog, getGitHubSyncStatus, normalizeContributions, normalizeRepositories, syncGitHub, SyncBusyError } from './github-sync';
+import { fetchRepositories, getGitHubCatalog, getGitHubSyncStatus, githubSyncFetcher, normalizeContributions, normalizeRepositories, syncGitHub, SyncBusyError } from './github-sync';
 
 const databases: DatabaseSync[] = [];
 function database(): { sql: DatabaseSync; db: D1DatabaseLike } {
@@ -31,6 +31,20 @@ function repo(name = 'ember_space') {
 const contributions = { contributions: [{ date: '2026-11-28', count: 3, level: 2 }] };
 
 describe('read-only GitHub synchronization', () => {
+  it('authenticates only GitHub public GETs and never forwards app credentials or follows redirects', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({}));
+    const authenticated = githubSyncFetcher({ GITHUB_CLIENT_ID:'test-app', GITHUB_CLIENT_SECRET:'test-secret' }, fetcher);
+    await authenticated('https://api.github.com/users/Ember1414/repos', { headers: { 'If-None-Match':'cached' } });
+    const githubRequest = fetcher.mock.calls[0][1]!;
+    expect(new Headers(githubRequest.headers).get('Authorization')).toBe(`Basic ${btoa('test-app:test-secret')}`);
+    expect(new Headers(githubRequest.headers).get('If-None-Match')).toBe('cached');
+    expect(githubRequest.redirect).toBe('error');
+    await authenticated('https://github-contributions-api.jogruber.de/v4/Ember1414', { headers: { Authorization:'must-not-forward' } });
+    expect(new Headers(fetcher.mock.calls[1][1]!.headers).has('Authorization')).toBe(false);
+    await expect(authenticated('https://api.github.com/repos/Ember1414/ember_space', {method:'PATCH'})).rejects.toThrow('仅允许读取');
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
   it('fetches every repository page and reuses conditional 304 responses', async () => {
     const first = Array.from({ length: 100 }, (_, index) => ({ ...repo(`repo-${index}`), fork: index === 0 }));
     const initialFetch = vi.fn<typeof fetch>()

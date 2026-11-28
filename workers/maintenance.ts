@@ -1,4 +1,4 @@
-import { getGitHubSyncStatus, syncGitHub, SyncBusyError } from '../src/lib/github-sync';
+import { SITE } from '../src/consts';
 import { publishScheduledPosts } from '../src/lib/post-workflow';
 import { syncSearchIndex } from '../src/lib/search-index';
 
@@ -16,17 +16,13 @@ export default {
       if (indexed) console.log(JSON.stringify({ event: 'search_posts_indexed', count: indexed }));
       return;
     }
-    try {
-      await syncGitHub(env.DB);
-      const status = await getGitHubSyncStatus(env.DB);
-      console.log(JSON.stringify({ event: 'github_sync_completed', count: status.repositoryCount, error: status.lastError }));
-      if (status.lastError) throw new Error(status.lastError);
-    } catch (error) {
-      if (error instanceof SyncBusyError) {
-        console.log(JSON.stringify({ event: 'github_sync_skipped', reason: 'recent_or_running' }));
-        return;
-      }
-      throw error;
-    }
+    if (!env.GITHUB_SYNC_SECRET) throw new Error('GITHUB_SYNC_SECRET is not configured.');
+    const response = await fetch(new URL('/api/internal/github-sync', SITE.url), {
+      method: 'POST', headers: { 'x-ember-sync-token': env.GITHUB_SYNC_SECRET }, redirect: 'error', signal: AbortSignal.timeout(45000),
+    });
+    await response.body?.cancel();
+    if (response.status === 429) { console.log(JSON.stringify({ event: 'github_sync_skipped', reason: 'recent_or_running' })); return; }
+    if (!response.ok) throw new Error(`GitHub sync service returned HTTP ${response.status}.`);
+    console.log(JSON.stringify({ event: 'github_sync_completed' }));
   },
 } satisfies ExportedHandler<MaintenanceEnv>;

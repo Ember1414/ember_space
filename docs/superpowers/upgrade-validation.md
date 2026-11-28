@@ -16,10 +16,10 @@
 
 | 验证 | 结果 |
 | --- | --- |
-| Vitest 5.1.2 | 32 文件，135 项通过 |
+| Vitest 5.1.2 | 32 文件，136 项通过 |
 | Astro check | 0 errors，0 warnings，3 hints |
 | Astro build + Pages 组装 + Pagefind | 成功，双语静态页索引完成 |
-| Worker dry-run | 成功，约 51 KiB，DB/SEARCH_DB 绑定匹配 |
+| Worker dry-run | 成功，约 5.6 KiB，DB/SEARCH_DB/同步 Secret 声明匹配 |
 | 隔离 Pages + 双 D1 + 维护 Worker | 31 组冒烟通过 |
 | 真实 scheduled 事件 | 到期草稿发布、历史生成、FTS 写入成功 |
 | 公开页面 | 首页、列表、标签、RSS、Sitemap 即时响应发布和撤回 |
@@ -36,9 +36,11 @@
 ## 实际外部状态
 
 - 已按用户选择创建空的 `ember-search`，ID `1206392a-3830-4e26-a10c-ade7fc1df17f`，并应用搜索库 0001。
-- 主生产数据库尚未应用本轮迁移，生产 Pages 与维护 Cron 尚未更新。
-- 没有推送分支或修改 GitHub 仓库内容/权限。
-- 每周备份启用前仍需 GitHub Secret `D1_BACKUP_PASSPHRASE`（至少 32 字符），发布令牌需具备相应 Cloudflare 权限。密钥不应发送到聊天。
+- 主生产数据库已应用至 0016，生产 Pages 与维护 Cron 已更新，升级代码已推送 main。
+- 原有 5 篇文章、3 个项目和 6 条网摘保留，搜索索引队列已清空。
+- Cloudflare Token 更新后自动部署成功；首份每周加密备份工作流运行成功，下载后校验、解密、独立恢复及外键检查通过。
+- `D1_BACKUP_PASSPHRASE` 已配置；恢复口令使用当前 Windows 用户 DPAPI 保护，存放在本机被 Git 忽略的 `.backups/` 目录。
+- 生产 GitHub 匿名请求返回 HTTP 403 后，同步改用已有 OAuth 应用进行公开 GET，Cron 通过独立机器凭据访问内部同步接口。OAuth 凭据不发送给贡献服务，不增加仓库写入权限。
 
 ## 保留的边界
 

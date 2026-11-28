@@ -92,6 +92,24 @@ async function readJson(response: Response, maximumBytes = 2 * 1024 * 1024): Pro
 
 const githubHeaders = { Accept: 'application/vnd.github+json', 'User-Agent': 'ember-catalog-sync', 'X-GitHub-Api-Version': '2022-11-28' };
 
+/** OAuth application credentials authenticate public GETs without repository scopes.
+ * Keep them on the site's server, and never send them to contribution providers. */
+export function githubSyncFetcher(credentials: { GITHUB_CLIENT_ID?: string; GITHUB_CLIENT_SECRET?: string }, fetcher: typeof fetch = fetch): typeof fetch {
+  return async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    headers.delete('Authorization');
+    const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+    if (url.origin === 'https://api.github.com') {
+      if (method.toUpperCase() !== 'GET') throw new Error('GitHub 同步仅允许读取公开数据。');
+      if (credentials.GITHUB_CLIENT_ID && credentials.GITHUB_CLIENT_SECRET) {
+        headers.set('Authorization', `Basic ${btoa(`${credentials.GITHUB_CLIENT_ID}:${credentials.GITHUB_CLIENT_SECRET}`)}`);
+      }
+    }
+    return fetcher(input, { ...init, method, headers, redirect: 'error' });
+  };
+}
+
 export async function fetchRepositories(
   username: string,
   previous: RepositorySnapshot | null,
