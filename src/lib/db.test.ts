@@ -77,7 +77,7 @@ describe('published post summaries', () => {
     const fake = fakeDatabase([row]);
     await getPublishedPostSummariesByTag({ DB: fake.db }, 'zh', "D1' OR 1=1 --");
 
-    expect(fake.query()).toContain('json_each.value = ?');
+    expect(fake.query()).toContain('post_tags WHERE tag = ?');
     expect(fake.query()).not.toContain("D1' OR 1=1 --");
     expect(fake.bindings()).toEqual(['zh', "D1' OR 1=1 --"]);
   });
@@ -98,7 +98,7 @@ describe('published post summaries', () => {
       .resolves.toBe(true);
 
     expect(fake.query()).toContain('SELECT 1 AS found');
-    expect(fake.query()).toContain('json_each.value = ?');
+    expect(fake.query()).toContain('post_tags WHERE tag = ?');
     expect(fake.bindings()).toEqual(['en', 'Astro']);
   });
 });

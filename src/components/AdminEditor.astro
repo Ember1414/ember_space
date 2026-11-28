@@ -9,6 +9,10 @@ interface EditorPost {
   tags?: string[];
   lang?: 'zh' | 'en';
   cover?: string;
+  coverAlt?: string;
+  series?: string;
+  translationKey?: string;
+  publishAt?: string | null;
   status?: 'draft' | 'published' | 'archived';
   featured?: boolean;
   pubDate?: string;
@@ -33,6 +37,10 @@ const initial = {
   tags: post?.tags ?? [],
   lang: post?.lang ?? 'zh',
   cover: post?.cover ?? '',
+  coverAlt: post?.coverAlt ?? '',
+  series: post?.series ?? '',
+  translationKey: post?.translationKey ?? '',
+  publishAt: post?.publishAt ?? null,
   status: post?.status ?? 'draft',
   featured: post?.featured ?? false,
   pubDate: post?.pubDate ? String(post.pubDate).slice(0, 10) : new Date().toISOString().slice(0, 10),
@@ -52,12 +60,19 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
     <div class="button-row editor-actions">
       <a class="button button--secondary" href="/admin/">取消</a>
       <button class="button button--secondary" type="button" data-save-draft>保存草稿</button>
+      <button class="button button--secondary" type="button" data-preview-link>生成预览链接</button>
+      <button class="button button--secondary" type="button" data-history>版本历史</button>
       {(post || postId) && <button class="button button--secondary" type="button" data-archive data-owner-only hidden>撤回文章</button>}
       <button class="button button--primary" type="button" data-publish>发布文章</button>
     </div>
   </div>
 
   <div class="editor-message" data-editor-message role="status" aria-live="polite">{requiresLoad ? '正在加载文章…' : ''}</div>
+  <div class="preview-share card" data-preview-share hidden>
+    <a data-preview-url target="_blank" rel="noopener noreferrer">打开文章预览</a>
+    <small data-preview-expiry></small>
+    <button type="button" class="button button--secondary" data-preview-revoke>撤销预览链接</button>
+  </div>
 
   <div class="editor-fields card">
     <div class="field field--wide">
@@ -90,6 +105,24 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
       <label for="post-cover">封面地址</label>
       <input id="post-cover" name="cover" type="url" autocomplete="off" placeholder="https://…" />
     </div>
+    <div class="field">
+      <label for="post-cover-alt">封面替代文本</label>
+      <input id="post-cover-alt" name="coverAlt" maxlength="300" placeholder="描述图片中的主要信息" />
+    </div>
+    <div class="field">
+      <label for="post-series">系列</label>
+      <input id="post-series" name="series" maxlength="120" placeholder="可选，如：从零搭建个人网站" />
+    </div>
+    <div class="field">
+      <label for="post-translation">翻译关联标识</label>
+      <input id="post-translation" name="translationKey" maxlength="120" placeholder="中英文版本填写同一标识" />
+    </div>
+    <div class="field">
+      <label for="post-publish-at">定时发布</label>
+      <input id="post-publish-at" name="publishAt" type="datetime-local" />
+      <small data-schedule-hint>按当前设备时区设置，通常在到期后一分钟内发布。</small>
+      <div class="button-row"><button class="button button--secondary" type="button" data-schedule>保存并定时发布</button><button class="button button--secondary" type="button" data-unschedule>取消定时</button></div>
+    </div>
     <div class="field field-checks">
       <label class="check-label"><input id="post-featured" name="featured" type="checkbox" /> <span>设为精选文章</span></label>
       <label for="post-status">状态</label>
@@ -97,12 +130,13 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
     </div>
   </div>
 
+  <details class="quality-panel card" open><summary>发布前检查 <span data-quality-count></span></summary><ul data-quality-hints></ul><small>建议仅供参考，不影响草稿保存或发布。</small></details>
   <div class="editor-tabs" role="tablist" aria-label="编辑器视图">
-    <button type="button" class="editor-tab is-active" role="tab" aria-selected="true" data-editor-tab="edit">编辑</button>
-    <button type="button" class="editor-tab" role="tab" aria-selected="false" data-editor-tab="preview">预览</button>
+    <button type="button" class="editor-tab is-active" role="tab" id="post-tab-edit" aria-controls="post-pane-edit" aria-selected="true" data-editor-tab="edit">编辑</button>
+    <button type="button" class="editor-tab" role="tab" id="post-tab-preview" aria-controls="post-pane-preview" aria-selected="false" tabindex="-1" data-editor-tab="preview">预览</button>
   </div>
   <div class="editor-grid">
-    <section class="editor-pane editor-pane--write" data-editor-pane="edit" aria-label="Markdown 编辑区">
+    <section class="editor-pane editor-pane--write" id="post-pane-edit" data-editor-pane="edit" aria-label="Markdown 编辑区">
       <div class="md-toolbar" role="toolbar" aria-label="Markdown 工具栏">
         <button type="button" class="md-tool" data-md="h2" title="二级标题">H2</button>
         <button type="button" class="md-tool" data-md="h3" title="三级标题">H3</button>
@@ -128,12 +162,12 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
       <label class="sr-only" for="post-content">Markdown 正文</label>
       <textarea id="post-content" name="content" class="markdown-input" spellcheck="false" placeholder={'# 开始写作\n\n支持 Markdown 标题、列表、引用、链接和代码块。'}></textarea>
     </section>
-    <section class="editor-pane editor-pane--preview" data-editor-pane="preview" aria-label="文章预览">
+    <section class="editor-pane editor-pane--preview" id="post-pane-preview" data-editor-pane="preview" aria-label="文章预览">
       <div class="prose preview-content" data-preview><p class="preview-placeholder">在左侧输入 Markdown，右侧会实时预览。</p></div>
     </section>
   </div>
 
-  {(post || postId) && <button class="danger-link" type="button" data-delete hidden>删除这篇文章</button>}
+  <button class="danger-link" type="button" data-delete hidden>移至回收站</button>
   <p class="autosave-hint" data-autosave-hint>草稿会在停止编辑后自动保存。快捷键：Ctrl+B 粗体 · Ctrl+I 斜体 · Ctrl+K 链接。</p>
 
   <dialog class="gallery-dialog" data-gallery>
@@ -141,9 +175,20 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
       <strong>图片库</strong>
       <button type="button" class="button button--secondary" data-gallery-close>关闭</button>
     </div>
-    <p class="gallery-hint">这里列出所有上传过的图片。删除会从存储中永久移除，引用它的文章将无法显示，操作不可恢复。</p>
+    <p class="gallery-hint">已被文章、历史版本、项目、网摘或头像引用的图片无法删除；未引用图片删除后不可恢复。</p>
     <div class="gallery-grid" data-gallery-grid></div>
+    <p data-gallery-status role="status"></p>
+    <button class="button button--secondary" type="button" data-gallery-more hidden>加载更多图片</button>
     <p class="gallery-empty" data-gallery-empty hidden>还没有上传过图片。</p>
+  </dialog>
+  <dialog class="history-dialog" data-history-dialog aria-labelledby="history-title">
+    <div class="gallery-head"><strong id="history-title">版本历史</strong><button type="button" class="button button--secondary" data-history-close>关闭</button></div>
+    <p>保留最近 20 个版本，每篇历史最多 4 MiB。恢复内容会保留当前发布状态和定时设置。</p>
+    <label for="revision-select">选择版本</label><select id="revision-select" data-revision-select></select>
+    <p data-revision-message role="status"></p>
+    <div class="revision-fields" data-revision-fields></div>
+    <div class="revision-diff"><section><h3>历史内容</h3><pre data-revision-before></pre></section><section><h3>当前输入</h3><pre data-revision-after></pre></section></div>
+    <button type="button" class="button button--primary" data-revision-restore disabled>恢复此版本</button>
   </dialog>
 </form>
 
@@ -153,6 +198,8 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
   import { EditorLifecycle } from '../lib/admin/editor-lifecycle';
   import { safeMarkdownHtml } from '../lib/posts/render';
   import { compressUploadImage } from '../lib/admin/image-compression';
+  import { revisionDiff } from '../lib/admin/revision-diff';
+  import { postQualityHints } from '../lib/posts/quality';
 
   const form = document.querySelector<HTMLFormElement>('[data-editor-form]')!;
 
@@ -166,6 +213,10 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
     tags: string[];
     lang: 'zh' | 'en';
     cover: string;
+    coverAlt: string;
+    series: string;
+    translationKey: string;
+    publishAt: string | null;
     status: 'draft' | 'published' | 'archived';
     featured: boolean;
     pubDate: string;
@@ -185,6 +236,7 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
   const archiveButton = form.querySelector<HTMLButtonElement>('[data-archive]');
   const publishButton = form.querySelector<HTMLButtonElement>('[data-publish]');
   const deleteButton = form.querySelector<HTMLButtonElement>('[data-delete]');
+  const scheduleInput = form.querySelector<HTMLInputElement>('#post-publish-at')!;
   const tabs = Array.from(form.querySelectorAll<HTMLButtonElement>('[data-editor-tab]'));
   const panes = Array.from(form.querySelectorAll<HTMLElement>('[data-editor-pane]'));
   let csrfToken = '';
@@ -219,6 +271,11 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
 
   function updatePreview() {
     if (preview) preview.innerHTML = markdownToHtml(contentInput?.value || '');
+    const hints = postQualityHints(formData());
+    const list = form.querySelector<HTMLElement>('[data-quality-hints]')!;
+    list.replaceChildren();
+    for (const hint of hints) { const item = document.createElement('li'); item.textContent = hint; list.appendChild(item); }
+    form.querySelector<HTMLElement>('[data-quality-count]')!.textContent = hints.length ? `· ${hints.length} 项建议` : '· 已通过';
   }
 
   function schedulePreview() {
@@ -233,6 +290,12 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
     };
     set('#post-title', values.title); set('#post-slug', values.slug); set('#post-description', values.description);
     set('#post-tags', (values.tags || []).join(', ')); set('#post-lang', values.lang || 'zh'); set('#post-cover', values.cover);
+    set('#post-cover-alt', values.coverAlt); set('#post-series', values.series); set('#post-translation', values.translationKey);
+    const schedule = values.publishAt ? new Date(values.publishAt) : null;
+    scheduleInput.value = schedule && Number.isFinite(schedule.getTime())
+      ? new Date(schedule.getTime() - schedule.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
+    const scheduleHint = form.querySelector<HTMLElement>('[data-schedule-hint]');
+    if (scheduleHint) scheduleHint.textContent = `时区：${Intl.DateTimeFormat().resolvedOptions().timeZone}。通常在到期后一分钟内发布。`;
     set('#post-status', values.status || 'draft'); set('#post-date', values.pubDate || new Date().toISOString().slice(0, 10)); set('#post-content', values.content ?? values.body);
     const featured = form.querySelector<HTMLInputElement>('#post-featured'); if (featured) featured.checked = Boolean(values.featured);
   }
@@ -294,6 +357,11 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
       tags,
       lang: (form.querySelector('#post-lang') as HTMLSelectElement | null)?.value || 'zh',
       cover: form.querySelector<HTMLInputElement>('#post-cover')?.value.trim() || '',
+      coverAlt: form.querySelector<HTMLInputElement>('#post-cover-alt')?.value.trim() || '',
+      series: form.querySelector<HTMLInputElement>('#post-series')?.value.trim() || '',
+      translationKey: form.querySelector<HTMLInputElement>('#post-translation')?.value.trim() || '',
+      publishAt: (statusOverride || statusInput?.value || 'draft') === 'draft' && scheduleInput.value
+        ? new Date(scheduleInput.value).toISOString() : null,
       status: statusOverride || statusInput?.value || 'draft',
       featured: form.querySelector<HTMLInputElement>('#post-featured')?.checked || false,
       pubDate: form.querySelector<HTMLInputElement>('#post-date')?.value || new Date().toISOString().slice(0, 10),
@@ -304,6 +372,8 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
     if (draftButton) draftButton.disabled = value;
     if (archiveButton) archiveButton.disabled = value;
     if (publishButton) publishButton.disabled = value;
+    form.querySelectorAll<HTMLButtonElement>('[data-schedule], [data-unschedule], [data-preview-link], [data-preview-revoke], [data-history], [data-delete]')
+      .forEach((button) => { button.disabled = value; });
   }
 
   function scheduleAutosave() {
@@ -344,7 +414,7 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
     const endpoint = initial.id ? `/api/posts/${encodeURIComponent(initial.id)}` : '/api/posts';
     try {
       const response = await fetch(endpoint, { method: initial.id ? 'PATCH' : 'POST', credentials: 'include', headers: { 'content-type': 'application/json', ...(token ? { 'x-csrf-token': token } : {}) }, body: JSON.stringify(payload) });
-      const data = await response.json().catch(() => ({})) as { id?: string; post?: { id?: string; slug?: string; version?: number }; error?: string | { message?: string }; message?: string };
+      const data = await response.json().catch(() => ({})) as { id?: string; post?: Partial<EditorValues>; error?: string | { message?: string }; message?: string };
       if (response.status === 401) { window.location.href = '/admin/login/'; return null; }
       const failureMessage = typeof data.error === 'string' ? data.error : data.error?.message || data.message || `保存失败（${response.status}）`;
       if (response.status === 409) {
@@ -356,6 +426,11 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
       const savedId = data.id || data.post?.id;
       if (!initial.id && savedId) { initial.id = savedId; window.history.replaceState({}, '', `/admin/posts/${encodeURIComponent(savedId)}/`); }
       if (Number.isSafeInteger(data.post?.version)) initial.version = data.post!.version!;
+      initial.status = statusOverride;
+      initial.publishAt = data.post?.publishAt ?? null;
+      if (data.post?.authorId) initial.authorId = data.post.authorId;
+      updateDeleteVisibility();
+      if (statusOverride !== 'draft') scheduleInput.value = '';
       if (data.post?.slug && slugInput) slugInput.value = data.post.slug;
       if (statusInput) statusInput.value = statusOverride;
       if (statusOverride === 'published') {
@@ -367,7 +442,7 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
         window.clearTimeout(autosaveTimer);
         if (!silent) setMessage(lifecycle.dirty ? '文章已撤回，刚刚输入的修改尚未保存。' : '文章已撤回。', 'success');
       } else {
-        if (!silent) setMessage(lifecycle.dirty ? '已保存当前版本，仍有新的修改待保存。' : '草稿已保存。', 'success');
+        if (!silent) setMessage(lifecycle.dirty ? '已保存当前版本，仍有新的修改待保存。' : initial.publishAt ? '已设置定时发布。' : '草稿已保存。', 'success');
         if (lifecycle.dirty) scheduleAutosave();
       }
       return data;
@@ -383,7 +458,8 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
     }
   }
 
-  form.addEventListener('input', () => {
+  form.addEventListener('input', (event) => {
+    if ((event.target as HTMLElement).closest('dialog, [data-preview-share]')) return;
     if (!lifecycle.markChanged()) return;
     schedulePreview();
     if (publishButton) {
@@ -393,6 +469,120 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
     scheduleAutosave();
   });
   draftButton?.addEventListener('click', () => save('draft'));
+  form.querySelector('[data-schedule]')?.addEventListener('click', async () => {
+    if (!scheduleInput.value || new Date(scheduleInput.value).getTime() <= Date.now()) {
+      setMessage('请选择未来的定时发布时间。', 'error'); return;
+    }
+    if (!window.confirm(`确认在 ${new Date(scheduleInput.value).toLocaleString('zh-CN')} 自动发布？`)) return;
+    await save('draft');
+  });
+  form.querySelector('[data-unschedule]')?.addEventListener('click', async () => {
+    scheduleInput.value = '';
+    lifecycle.markChanged();
+    await save(initial.status);
+  });
+
+  async function workflowRequest<T = { ok: boolean }>(path: string, method = 'GET', payload?: Record<string, unknown>): Promise<T> {
+    const response = await fetch(`/api/posts/${encodeURIComponent(initial.id || '')}/${path}`, {
+      method, credentials: 'include', headers: { 'content-type': 'application/json', 'x-csrf-token': await getCsrf() },
+      ...(payload ? { body: JSON.stringify(payload) } : {}),
+    });
+    const data = await response.json() as T & { error?: string };
+    if (!response.ok) throw new Error(data.error || '操作失败，请刷新后重试。');
+    return data;
+  }
+  form.querySelector('[data-preview-link]')?.addEventListener('click', async () => {
+    const saved = initial.id && !lifecycle.dirty ? true : await save(initial.status);
+    if (!saved || lifecycle.dirty) return;
+    try {
+      const result = await workflowRequest<{ path: string; expiresAt: string }>('preview', 'POST');
+      const link = form.querySelector<HTMLAnchorElement>('[data-preview-url]')!;
+      link.href = result.path;
+      link.textContent = new URL(result.path, location.origin).href;
+      form.querySelector<HTMLElement>('[data-preview-expiry]')!.textContent = `有效至 ${new Date(result.expiresAt).toLocaleString('zh-CN')}；再次生成会使你的旧链接失效。`;
+      form.querySelector<HTMLElement>('[data-preview-share]')!.hidden = false;
+      setMessage('预览链接已生成，可打开或复制分享。', 'success');
+    } catch (error) { setMessage(String(error), 'error'); }
+  });
+  form.querySelector('[data-preview-revoke]')?.addEventListener('click', async () => {
+    try {
+      await workflowRequest('preview', 'DELETE');
+      form.querySelector<HTMLElement>('[data-preview-share]')!.hidden = true;
+      setMessage('预览链接已撤销。', 'success');
+    } catch (error) { setMessage(String(error), 'error'); }
+  });
+
+  const historyDialog = form.querySelector<HTMLDialogElement>('[data-history-dialog]')!;
+  const revisionElement = document.getElementById('revision-select');
+  if (!(revisionElement instanceof HTMLSelectElement)) throw new Error('版本选择器未初始化。');
+  const revisionSelect = revisionElement;
+  const revisionMessage = form.querySelector<HTMLElement>('[data-revision-message]')!;
+  const restoreButton = form.querySelector<HTMLButtonElement>('[data-revision-restore]')!;
+  let revisionRequest = 0;
+  async function compareRevision() {
+    const requestId = ++revisionRequest;
+    restoreButton.disabled = true;
+    revisionMessage.textContent = revisionSelect.value ? '正在比较…' : '暂无历史版本，保存修改后将在这里显示。';
+    form.querySelector<HTMLElement>('[data-revision-fields]')!.replaceChildren();
+    form.querySelector<HTMLElement>('[data-revision-before]')!.textContent = '';
+    form.querySelector<HTMLElement>('[data-revision-after]')!.textContent = '';
+    if (!revisionSelect.value) return;
+    try {
+      const { revision } = await workflowRequest<{ revision: Record<string, unknown> }>(`revisions?version=${encodeURIComponent(revisionSelect.value)}`);
+      if (requestId !== revisionRequest) return;
+      const current = formData() as Record<string, unknown>;
+      const fields: Record<string, string> = { title: '标题', slug: 'URL 标识', description: '摘要', tags: '标签', lang: '语言',
+        pubDate: '发布日期', cover: '封面', coverAlt: '封面替代文本', series: '系列', translationKey: '翻译关联', featured: '精选' };
+      const container = form.querySelector<HTMLElement>('[data-revision-fields]')!;
+      for (const [key, label] of Object.entries(fields)) {
+        if (JSON.stringify(revision[key] ?? '') === JSON.stringify(current[key] ?? '')) continue;
+        const item = document.createElement('p');
+        item.textContent = `${label}：${String(revision[key] ?? '空')} → ${String(current[key] ?? '空')}`;
+        container.appendChild(item);
+      }
+      const diff = revisionDiff(String(revision.body || ''), contentInput?.value || '');
+      revisionMessage.textContent = diff.removed || diff.added
+        ? `正文从第 ${diff.line} 行起变化：历史 ${diff.removed} 行，当前 ${diff.added} 行。下方显示变化范围。` : '正文相同。';
+      form.querySelector<HTMLElement>('[data-revision-before]')!.textContent = diff.before || '（无差异或内容为空）';
+      form.querySelector<HTMLElement>('[data-revision-after]')!.textContent = diff.after || '（无差异或内容为空）';
+      restoreButton.disabled = false;
+    } catch (error) { if (requestId === revisionRequest) revisionMessage.textContent = String(error); }
+  }
+  form.querySelector('[data-history]')?.addEventListener('click', async () => {
+    if (!initial.id) { setMessage('请先保存文章，再查看版本历史。'); return; }
+    window.clearTimeout(autosaveTimer);
+    historyDialog.showModal();
+    restoreButton.disabled = true;
+    revisionSelect.replaceChildren();
+    revisionMessage.textContent = '正在读取版本历史…';
+    try {
+      const { revisions } = await workflowRequest<{ revisions: Array<{ version: number; savedAt: string; title: string }> }>('revisions');
+      for (const row of revisions) {
+        const option = document.createElement('option'); option.value = String(row.version);
+        option.textContent = `版本 ${row.version} · ${new Date(row.savedAt).toLocaleString('zh-CN')} · ${row.title}`;
+        revisionSelect.appendChild(option);
+      }
+      await compareRevision();
+    } catch (error) { revisionMessage.textContent = String(error); }
+  });
+  revisionSelect.addEventListener('change', compareRevision);
+  form.querySelector('[data-history-close]')?.addEventListener('click', () => historyDialog.close());
+  historyDialog.addEventListener('close', () => { revisionRequest++; scheduleAutosave(); });
+  restoreButton.addEventListener('click', async () => {
+    if (!revisionSelect.value || lifecycle.isSaving || !window.confirm('恢复此版本会替换当前输入，发布状态和定时设置会保留。确认恢复？')) return;
+    window.clearTimeout(autosaveTimer);
+    const saveId = lifecycle.beginSave();
+    if (saveId === null) return;
+    setInteractive(false);
+    restoreButton.disabled = true;
+    try {
+      const { post } = await workflowRequest<{ post: EditorValues }>('revisions', 'POST', { expectedVersion: initial.version, revisionVersion: Number(revisionSelect.value) });
+      Object.assign(initial, post);
+      setFields(post); updatePreview(); lifecycle.loadSucceeded();
+      historyDialog.close(); setMessage('已恢复历史内容，并保留了恢复前的版本。', 'success');
+    } catch (error) { lifecycle.failSave(); revisionMessage.textContent = String(error); }
+    finally { setInteractive(true); restoreButton.disabled = false; }
+  });
   archiveButton?.addEventListener('click', async () => {
     if (!initial.id || !window.confirm('确定撤回这篇文章吗？撤回后访客将无法访问。')) return;
     await save('archived');
@@ -414,18 +604,27 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
     await save('published');
   });
   form.querySelector<HTMLButtonElement>('[data-delete]')?.addEventListener('click', async () => {
-    if (!initial.id || !window.confirm('确定删除这篇文章吗？此操作不可撤销。')) return;
+    if (!initial.id || lifecycle.isSaving || !window.confirm('确定将这篇文章移至回收站吗？之后可以恢复为草稿。')) return;
+    window.clearTimeout(autosaveTimer);
     const token = await getCsrf();
-    const response = await fetch(`/api/posts/${encodeURIComponent(initial.id)}`, { method: 'DELETE', credentials: 'include', headers: token ? { 'x-csrf-token': token } : {} });
+    const response = await fetch(`/api/posts/${encodeURIComponent(initial.id)}`, { method: 'DELETE', credentials: 'include', headers: { 'content-type': 'application/json', 'x-csrf-token': token }, body: JSON.stringify({ expectedVersion: initial.version }) });
     if (response.ok) window.location.href = '/admin/';
     else setMessage('删除失败，请稍后重试。', 'error');
   });
   const mobileLayout = window.matchMedia('(max-width: 760px)');
   function selectView(view = 'edit') {
-    tabs.forEach((candidate) => { const active = candidate.dataset.editorTab === view; candidate.classList.toggle('is-active', active); candidate.setAttribute('aria-selected', String(active)); });
+    tabs.forEach((candidate) => { const active = candidate.dataset.editorTab === view; candidate.classList.toggle('is-active', active); candidate.setAttribute('aria-selected', String(active)); candidate.tabIndex = active ? 0 : -1; });
     panes.forEach((pane) => { pane.hidden = mobileLayout.matches && pane.dataset.editorPane !== view; });
   }
   tabs.forEach((tab) => tab.addEventListener('click', () => selectView(tab.dataset.editorTab)));
+  tabs.forEach((tab, index) => tab.addEventListener('keydown', (event) => {
+    let target: number;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') target = (index + 1) % tabs.length;
+    else if (event.key === 'Home') target = 0;
+    else if (event.key === 'End') target = tabs.length - 1;
+    else return;
+    event.preventDefault(); selectView(tabs[target].dataset.editorTab); tabs[target].focus();
+  }));
   const syncLayout = () => selectView(tabs.find((tab) => tab.classList.contains('is-active'))?.dataset.editorTab);
   mobileLayout.addEventListener('change', syncLayout);
   syncLayout();
@@ -590,8 +789,11 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
   const gallery = form.querySelector<HTMLDialogElement>('[data-gallery]');
   const galleryGrid = form.querySelector<HTMLElement>('[data-gallery-grid]');
   const galleryEmpty = form.querySelector<HTMLElement>('[data-gallery-empty]');
+  const galleryMore = form.querySelector<HTMLButtonElement>('[data-gallery-more]')!;
+  let galleryCursor: string | null = null;
+  let galleryLoading = false;
 
-  function galleryCard(entry: { key: string }) {
+  function galleryCard(entry: { key: string; referenced?: boolean }) {
     const card = document.createElement('div');
     card.className = 'gallery-card';
     const image = document.createElement('img');
@@ -617,8 +819,11 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
     remove.type = 'button';
     remove.className = 'button button--secondary gallery-delete';
     remove.textContent = '删除';
+    remove.disabled = entry.referenced === true;
+    const usage = document.createElement('small');
+    usage.textContent = entry.referenced ? '使用中 · 已保护' : '未引用 · 可清理';
     remove.addEventListener('click', async () => {
-      if (!window.confirm('确定从存储中永久删除这张图片吗？引用它的文章将无法显示，操作不可恢复。')) return;
+      if (!window.confirm('确定永久删除这张未引用的图片吗？此操作不可恢复。')) return;
       remove.disabled = true;
       try {
         const token = await getCsrf();
@@ -642,34 +847,57 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
     row.appendChild(remove);
     card.appendChild(image);
     card.appendChild(name);
+    card.appendChild(usage);
     card.appendChild(row);
     return card;
   }
 
-  form.querySelector<HTMLButtonElement>('[data-md-gallery]')?.addEventListener('click', async () => {
-    if (!gallery) return;
-    gallery.showModal();
-    if (galleryGrid) galleryGrid.replaceChildren();
-    galleryEmpty?.setAttribute('hidden', '');
-    setMessage('正在加载图片库…');
+  async function loadGallery(reset = false) {
+    if (galleryLoading) return;
+    galleryLoading = true; galleryMore.disabled = true;
+    if (reset) { galleryCursor = null; galleryGrid?.replaceChildren(); galleryEmpty?.setAttribute('hidden', ''); }
+    const galleryStatus = form.querySelector<HTMLElement>('[data-gallery-status]')!;
+    galleryStatus.textContent = '正在读取图片和引用状态…';
     try {
-      const response = await fetch('/api/images', { credentials: 'include' });
-      const data = await response.json().catch(() => ({})) as { images?: Array<{ key: string }>; error?: string };
+      const response = await fetch(`/api/images${galleryCursor ? `?cursor=${encodeURIComponent(galleryCursor)}` : ''}`, { credentials: 'include' });
+      const data = await response.json().catch(() => ({})) as { images?: Array<{ key: string; referenced: boolean }>; cursor?: string | null; error?: string };
       if (response.status === 401) { window.location.href = '/admin/login/'; return; }
       if (!response.ok) throw new Error(data.error || `读取图片库失败（${response.status}）`);
       const images = data.images ?? [];
       if (galleryGrid) for (const entry of images) galleryGrid.appendChild(galleryCard(entry));
-      if (!images.length) galleryEmpty?.removeAttribute('hidden');
-      setMessage('');
+      galleryCursor = data.cursor ?? null;
+      galleryMore.hidden = !galleryCursor;
+      if (!galleryGrid?.children.length) galleryEmpty?.removeAttribute('hidden');
+      galleryStatus.textContent = `已显示 ${galleryGrid?.children.length ?? 0} 张图片。引用状态以删除时的再次检查为准。`;
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : '读取图片库失败。', 'error');
-    }
+      galleryStatus.textContent = error instanceof Error ? error.message : '读取图片库失败。';
+    } finally { galleryLoading = false; galleryMore.disabled = false; }
+  }
+  galleryMore.addEventListener('click', () => { void loadGallery(); });
+  form.querySelector<HTMLButtonElement>('[data-md-gallery]')?.addEventListener('click', async () => {
+    if (!gallery) return;
+    gallery.showModal();
+    await loadGallery(true);
   });
   gallery?.querySelector('[data-gallery-close]')?.addEventListener('click', () => gallery.close());
   gallery?.addEventListener('click', (event) => { if (event.target === gallery) gallery.close(); });
 </script>
 
 <style>
+  .quality-panel { padding: 16px 20px; margin-bottom: 20px; color: var(--text-muted); font-size: 0.86rem; }
+  .quality-panel summary { cursor: pointer; color: var(--text); font-weight: 700; }
+  .quality-panel li { margin-block: 6px; }
+  .preview-share { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px; margin-bottom: 18px; overflow-wrap: anywhere; }
+  .preview-share[hidden] { display: none; }
+  .history-dialog { width: min(960px, calc(100vw - 32px)); max-height: 85vh; padding: 24px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); background: var(--surface); }
+  .history-dialog::backdrop { background: #0009; }
+  .history-dialog p { overflow-wrap: anywhere; font-size: 0.86rem; }
+  .history-dialog select { width: 100%; padding: 10px; color: var(--text); background: var(--surface); }
+  .revision-diff { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-block: 16px; }
+  .revision-diff section { min-width: 0; }
+  .revision-diff h3 { font-size: 0.9rem; }
+  .revision-diff pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 300px; overflow: auto; padding: 12px; background: var(--bg); font-size: 0.8rem; }
+  @media (max-width: 760px) { .revision-diff { grid-template-columns: 1fr; } }
   .editor-shell { width: min(100%, 1120px); margin-inline: auto; }
   .editor-toolbar { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin-bottom: 24px; }
   .editor-toolbar .page-title { margin: 0; }
@@ -685,7 +913,7 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
   .field input, .field textarea, .field select { width: 100%; padding: 0.65rem 0.72rem; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--text); }
   .field textarea { min-height: 74px; resize: vertical; }
   .field input:focus, .field textarea:focus, .field select:focus { border-color: var(--focus); outline: 2px solid color-mix(in srgb, var(--focus) 30%, transparent); }
-  .field small { color: var(--text-muted); font-size: 0.74rem; }
+  .field small { color: var(--text-muted); font-size: 0.75rem; }
   .field-checks { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 8px; }
   .check-label { display: flex; min-height: 42px; align-items: center; gap: 8px; }
   .check-label input { width: 18px; height: 18px; }
@@ -720,15 +948,16 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
   .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; overflow-y: auto; }
   .gallery-card { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-soft); }
   .gallery-card img { width: 100%; height: 100px; border-radius: 4px; object-fit: cover; background: var(--surface); }
-  .gallery-key { overflow: hidden; color: var(--text-muted); font-family: var(--font-mono); font-size: 0.68rem; text-overflow: ellipsis; white-space: nowrap; }
+  .gallery-key { overflow: hidden; color: var(--text-muted); font-family: var(--font-mono); font-size: 0.75rem; text-overflow: ellipsis; white-space: nowrap; }
   .gallery-actions { display: flex; gap: 6px; }
   .gallery-actions .button { flex: 1; min-height: 34px; padding-inline: 8px; font-size: 0.76rem; }
   .gallery-delete { color: var(--accent-strong); }
   .gallery-empty { margin: 18px 0 0; color: var(--text-muted); font-size: 0.88rem; }
   @media (max-width: 760px) {
     .editor-toolbar { align-items: start; flex-direction: column; }
-    .editor-actions { width: 100%; justify-content: start; }
-    .editor-actions .button { flex: 1; }
+    .editor-actions { display: grid; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .editor-actions .button { min-width: 0; white-space: normal; }
+    .editor-actions .button[hidden] { display: none; }
     .editor-fields { grid-template-columns: 1fr; padding: 16px; }
     .field--wide { grid-column: auto; }
     .field-checks { grid-template-columns: 1fr; }

@@ -9,6 +9,7 @@ export function GET(context: APIContext): Response {
     'User-agent: *',
     'Disallow: /admin/',
     'Disallow: /api/',
+    'Disallow: /preview/',
     '',
     `Sitemap: ${new URL('/sitemap-index.xml', site).href}`,
     '',

@@ -14,6 +14,8 @@
     "astro": "astro",
     "db:migrate": "wrangler d1 migrations apply ember-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply ember-db --remote",
+    "search:migrate": "wrangler d1 migrations apply ember-search --local",
+    "search:migrate:remote": "wrangler d1 migrations apply ember-search --remote",
     "content:import": "node scripts/import-content.mjs",
     "content:import:remote": "node scripts/import-content.mjs --remote",
     "test:pages": "node scripts/smoke-pages.mjs",
@@ -40,8 +42,9 @@
     "@cloudflare/workers-types": "^5.20260911.1",
     "@types/sanitize-html": "^2.16.1",
     "pagefind": "^1.5.2",
+    "sharp": "^0.35.5",
     "typescript": "^6.0.3",
-    "vitest": "^3.2.4",
+    "vitest": "^5.1.2",
     "wrangler": "^4.127.1"
   }
 }

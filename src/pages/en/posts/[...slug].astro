@@ -5,14 +5,14 @@ import BaseLayout from '../../../layouts/BaseLayout.astro';
 import PostPage from '../../../templates/PostPage.astro';
 import DbPostPage from '../../../components/DbPostPage.astro';
 import PublicContentUnavailable from '../../../components/PublicContentUnavailable.astro';
-import { allowsStaticPostFallback, getAuthorCardById, getPublishedPostBySlug, getPublishedPostSummaries, getPublishedTranslationSlug, runtimeEnv, type AuthorCard, type PostRecord, type PostSummary } from '../../../lib/db';
+import { allowsStaticPostFallback, getAuthorCardById, getPublishedPostBySlug, getPostContext, getPublishedTranslationSlug, runtimeEnv, type AuthorCard, type PostRecord, type PostContext } from '../../../lib/db';
 
 export const prerender = false;
 const slugParam = Astro.params.slug ?? '';
 const slug = Array.isArray(slugParam) ? slugParam.join('/') : slugParam;
 const env = runtimeEnv(Astro.locals);
 let dbPost: PostRecord | null = null;
-let dbPosts: PostSummary[] | null = null;
+let postContext: PostContext | null = null;
 let author: AuthorCard | null = null;
 let alternatePath: string | null = null;
 const hasDb = Boolean(env?.DB);
@@ -21,7 +21,7 @@ if (hasDb) {
   try {
     dbPost = await getPublishedPostBySlug(env, slug, 'en');
     if (dbPost) {
-      dbPosts = await getPublishedPostSummaries(env, 'en');
+      postContext = await getPostContext(env, dbPost);
       author = await getAuthorCardById(env, dbPost.authorId);
       if (dbPost.translationKey) {
         const alternateSlug = await getPublishedTranslationSlug(env, dbPost.translationKey, 'zh');
@@ -75,10 +75,11 @@ if (dbUnavailable) {
     alternatePath={alternatePath}
     image={dbPost.cover ?? undefined}
     pageType="article"
+    authorName={author?.displayName}
     publishedDate={new Date(dbPost.pubDate)}
     updatedDate={dbPost.updatedDate ? new Date(dbPost.updatedDate) : undefined}
   >
-    <DbPostPage lang="en" post={dbPost} posts={dbPosts ?? []} author={author} />
+    <DbPostPage lang="en" post={dbPost} context={postContext} author={author} />
   </BaseLayout>
 ) : (
   <BaseLayout

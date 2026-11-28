@@ -49,6 +49,9 @@ describe('authorization policy', () => {
     expect(canManageMembers(reader)).toBe(false);
     expect(canEditPost(reader, ownPost)).toBe(false);
     expect(canDeletePost(reader, ownPost)).toBe(false);
+    const legacyOwnedPost = { authorId: reader.id, status: 'draft' as const };
+    expect(canEditPost(reader, legacyOwnedPost)).toBe(false);
+    expect(canDeletePost(reader, legacyOwnedPost)).toBe(false);
   });
 
   it('allows the owner to manage every post', () => {

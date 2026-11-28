@@ -40,6 +40,9 @@ jobs:
       - name: Apply local D1 migrations
         run: npm run db:migrate
 
+      - name: Apply local search migrations
+        run: npm run search:migrate
+
       - name: Verify Markdown content import
         run: npm run content:import
 
@@ -75,6 +78,12 @@ jobs:
 
       - name: Apply production D1 migrations
         run: npm run db:migrate:remote
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: dac9c6ecf368cfaf47811fb2d1a2fdad
+
+      - name: Apply search index migrations
+        run: npm run search:migrate:remote
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: dac9c6ecf368cfaf47811fb2d1a2fdad

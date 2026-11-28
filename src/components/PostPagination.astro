@@ -1,0 +1,12 @@
+---
+import type { Lang } from '../i18n/ui';
+interface Props { page: number; pages: number; path: string; lang: Lang; }
+const { page, pages, path, lang } = Astro.props;
+const href = (value: number) => value === 1 ? path : `${path}?page=${value}`;
+---
+{pages > 1 && <nav class="post-pagination" aria-label={lang === 'zh' ? '文章分页' : 'Post pages'}>
+  {page > 1 ? <a class="button button--secondary" href={href(page - 1)} rel="prev">{lang === 'zh' ? '上一页' : 'Previous'}</a> : <span />}
+  <span aria-current="page">{lang === 'zh' ? `第 ${page} / ${pages} 页` : `Page ${page} of ${pages}`}</span>
+  {page < pages ? <a class="button button--secondary" href={href(page + 1)} rel="next">{lang === 'zh' ? '下一页' : 'Next'}</a> : <span />}
+</nav>}
+<style>.post-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 20px; padding-block: 32px; color: var(--text-muted); font-size: 0.86rem; }</style>

@@ -1,6 +1,7 @@
 ---
 import type { CollectionEntry } from 'astro:content';
 import type { Lang } from '../i18n/ui';
+import { formatDate } from '../lib/date';
 
 interface Props {
   post: CollectionEntry<'posts'>;
@@ -10,13 +11,13 @@ interface Props {
 
 const { post, lang = 'zh', headingLevel = 3 } = Astro.props;
 const base = lang === 'en' ? '/en' : '';
-const date = post.data.pubDate.toISOString().slice(0, 10);
+const date = formatDate(post.data.pubDate, lang);
 const minutes = Math.max(1, Math.round((post.body?.replace(/\s/g, '').length ?? 0) / 400));
 const Heading = `h${headingLevel}` as 'h2' | 'h3';
 ---
 
 <li class="post-item">
-  <time class="post-item-date" datetime={date}>{date}</time>
+  <time class="post-item-date" datetime={post.data.pubDate.toISOString()}>{date}</time>
   <div>
     <Heading class="post-item-title">
       <a href={`${base}/posts/${post.id}/`}>{post.data.title}</a>

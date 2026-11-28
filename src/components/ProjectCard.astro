@@ -15,7 +15,7 @@ interface Props {
 const { project, lang = 'zh', updatedAt = null, stars } = Astro.props;
 const base = lang === 'en' ? '/en' : '';
 const detailHref = `${base}/projects/${project.slug}/`;
-const updatedDate = formatRepositoryDate(updatedAt);
+const updatedDate = formatRepositoryDate(updatedAt, lang);
 const dateLabel = updatedDate ?? String(project.year);
 ---
 

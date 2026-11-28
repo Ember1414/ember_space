@@ -51,10 +51,10 @@ const feedUrl = new URL('/rss.xml', Astro.site ?? SITE.url).href;
   </section>
 </BaseLayout>
 
-<script define:vars={{ copiedLabel: t(lang, 'rss.copied'), copyLabel: t(lang, 'rss.copy') }}>
-  const button = document.querySelector<HTMLButtonElement>('[data-copy-rss]');
-  const url = document.querySelector<HTMLElement>('#rss-feed-url');
-  const label = button?.querySelector<HTMLElement>('[data-copy-label]');
+<script is:inline define:vars={{ copiedLabel: t(lang, 'rss.copied'), copyLabel: t(lang, 'rss.copy') }}>
+  const button = document.querySelector('[data-copy-rss]');
+  const url = document.querySelector('#rss-feed-url');
+  const label = button?.querySelector('[data-copy-label]');
 
   async function copyFeedUrl() {
     if (!button || !url || !label) return;

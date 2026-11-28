@@ -2,15 +2,18 @@
 import PostIndexPage from '../../components/PostIndexPage.astro';
 import DbPostIndexPage from '../../components/DbPostIndexPage.astro';
 import PublicContentUnavailable from '../../components/PublicContentUnavailable.astro';
-import { allowsStaticPostFallback, getPublishedPostSummaries, runtimeEnv } from '../../lib/db';
+import { allowsStaticPostFallback, getPublishedPostPage, getPostOverview, postPageNumber, runtimeEnv, type PostPageResult } from '../../lib/db';
 
 const env = runtimeEnv(Astro.locals);
 const hasDb = Boolean(env?.DB);
 let dbPosts = null;
+let pagination: PostPageResult | null = null;
+let overview: Awaited<ReturnType<typeof getPostOverview>> | null = null;
 let dbUnavailable = !hasDb && !allowsStaticPostFallback(env);
 if (hasDb) {
   try {
-    dbPosts = await getPublishedPostSummaries(env, 'zh');
+    [pagination, overview] = await Promise.all([getPublishedPostPage(env, 'zh', postPageNumber(Astro.url.searchParams.get('page'))), getPostOverview(env, 'zh')]);
+    dbPosts = pagination.posts;
   } catch (error) {
     dbUnavailable = true;
     console.error(JSON.stringify({
@@ -20,6 +23,7 @@ if (hasDb) {
     }));
   }
 }
+if (pagination && postPageNumber(Astro.url.searchParams.get('page')) !== pagination.page) return Astro.redirect(pagination.page === 1 ? '/posts/' : `/posts/?page=${pagination.page}`);
 if (dbUnavailable) {
   Astro.response.status = 503;
   Astro.response.headers.set('Cache-Control', 'no-store');
@@ -29,5 +33,5 @@ if (dbUnavailable) {
 {dbUnavailable
   ? <PublicContentUnavailable lang="zh" canonicalPath="/posts/" />
   : hasDb
-    ? <DbPostIndexPage lang="zh" posts={dbPosts ?? []} />
+    ? <DbPostIndexPage lang="zh" posts={dbPosts ?? []} total={pagination?.total} page={pagination?.page} pages={pagination?.pages} topics={overview?.topics} featuredPosts={overview?.featured} />
     : <PostIndexPage lang="zh" />}

@@ -29,6 +29,9 @@ if (unavailable) { Astro.response.status = 503; Astro.response.headers.set('Cach
 const projects = allProjects.filter((project) => project.visible);
 const settings = await getProjectPageSettings(db, lang).catch(() => ({ title: t(lang, 'projects.title'), intro: t(lang, 'projects.subtitle') }));
 const catalog = await getGitHubCatalog(db);
+const contributionDays = catalog.contributions?.weeks.flat().filter((day) => day !== null) ?? [];
+const activeContributionDays = contributionDays.filter((day) => day.count > 0).length;
+const peakContributions = Math.max(0, ...contributionDays.map((day) => day.count));
 const repos = catalog.repositories;
 const query = Astro.url.searchParams.get('q')?.trim().slice(0, 100).toLocaleLowerCase() ?? '';
 const language = Astro.url.searchParams.get('language') ?? '';
@@ -123,6 +126,7 @@ const snapshotStale = !catalog.repositoriesSyncedAt || Date.now() - Date.parse(c
               <ExternalLink size={14} aria-hidden="true" />
             </a>
           </header>
+          <p class="contribution-summary">{isZh ? `统计期间有 ${activeContributionDays} 天产生贡献，单日最高 ${peakContributions} 次。` : `${activeContributionDays} active days during this period; peak ${peakContributions} contributions in one day.`}</p>
           <a class="contributions-frame" href={SITE.social.github} target="_blank" rel="noopener" aria-label={labels.contributionsAlt}>
             <div class="contrib-graph" role="img" aria-label={`${labels.contributionsAlt}: ${contributions.firstDate} – ${contributions.lastDate}, ${contributions.total} ${labels.totalSuffix}`}>
               {contributions.weeks.map((week, weekIndex) => (
@@ -240,6 +244,6 @@ const snapshotStale = !catalog.repositoriesSyncedAt || Date.now() - Date.parse(c
   .contrib-cell.level-3 { background: color-mix(in srgb, var(--accent) 78%, var(--surface-soft)); }
   .contrib-cell.level-4 { background: var(--accent); }
   .contrib-foot { display: flex; align-items: center; gap: 4px; margin-top: 10px; }
-  .contrib-scale-label { margin-right: 4px; color: var(--text-muted); font-family: var(--font-mono); font-size: 0.68rem; }
+  .contrib-scale-label { margin-right: 4px; color: var(--text-muted); font-family: var(--font-mono); font-size: 0.75rem; }
   .contrib-foot .contrib-cell { width: 10px; height: 10px; }
 </style>

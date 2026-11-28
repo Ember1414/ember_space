@@ -8,11 +8,16 @@
   "preview_urls": false,
   "upload_source_maps": true,
   "observability": { "enabled": true },
-  "triggers": { "crons": ["17 */6 * * *"] },
+  "triggers": { "crons": ["17 */6 * * *", "* * * * *"] },
   "d1_databases": [{
     "binding": "DB",
     "database_name": "ember-db",
     "database_id": "15023eb8-a0ad-4f0c-a137-0a80e607ce7b",
     "migrations_dir": "../migrations"
+  }, {
+    "binding": "SEARCH_DB",
+    "database_name": "ember-search",
+    "database_id": "1206392a-3830-4e26-a10c-ade7fc1df17f",
+    "migrations_dir": "../search-migrations"
   }]
 }

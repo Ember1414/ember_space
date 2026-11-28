@@ -6,6 +6,7 @@ import DbProjectPage from '../../../templates/DbProjectPage.astro';
 import PublicContentUnavailable from '../../../components/PublicContentUnavailable.astro';
 import { allowsStaticPostFallback, runtimeEnv } from '../../../lib/db';
 import { getPublicProjectBySlug } from '../../../lib/projects';
+import { projectSchema } from '../../../lib/seo';
 
 export const prerender = false;
 
@@ -20,13 +21,15 @@ const fallbackProject = allowsStaticPostFallback(env)
   : null;
 
 if (unavailable) { Astro.response.status = 503; Astro.response.headers.set('Cache-Control', 'no-store'); }
-if (!unavailable && !dbProject && !fallbackProject) return Astro.redirect('/en/404/', 404);
+if (!unavailable && !dbProject && !fallbackProject) {
+  return new Response('Project not found.', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'X-Robots-Tag': 'noindex' } });
+}
 const title = dbProject?.name ?? fallbackProject?.data.name;
 const description = dbProject?.summary ?? fallbackProject?.data.description;
 const image = dbProject ? dbProject.cover ?? undefined : fallbackProject?.data.image?.src;
 ---
 
-{unavailable ? <PublicContentUnavailable lang="en" canonicalPath={`/en/projects/${slug}/`} /> : <BaseLayout lang="en" title={title} description={description} canonicalPath={`/en/projects/${slug}/`} image={image}>
+{unavailable ? <PublicContentUnavailable lang="en" canonicalPath={`/en/projects/${slug}/`} /> : <BaseLayout lang="en" title={title} description={description} canonicalPath={`/en/projects/${slug}/`} image={image} structuredData={dbProject ? projectSchema(dbProject, new URL(Astro.site!)) : undefined}>
   {dbProject
     ? <DbProjectPage lang="en" project={dbProject} />
     : <ProjectPage lang="en" project={fallbackProject!} />}

@@ -1,13 +1,14 @@
 ---
 import type { PostSummary } from '../lib/db';
 import type { Lang } from '../i18n/ui';
+import { formatDate } from '../lib/date';
 
 interface Props { post: PostSummary; lang?: Lang; headingLevel?: 2 | 3; }
 const { post, lang = 'zh', headingLevel = 3 } = Astro.props;
 const base = lang === 'en' ? '/en' : '';
 const Heading = `h${headingLevel}` as 'h2' | 'h3';
 const minutes = Math.max(1, Math.round(post.bodyLength / 400));
-const date = post.pubDate.slice(0, 10);
+const date = formatDate(post.pubDate, lang);
 ---
 <li class="post-item">
   <time class="post-item-date" datetime={post.pubDate}>{date}</time>

@@ -2,15 +2,18 @@
 import HomePage from '../../components/HomePage.astro';
 import DbHomePage from '../../components/DbHomePage.astro';
 import PublicContentUnavailable from '../../components/PublicContentUnavailable.astro';
-import { allowsStaticPostFallback, getPublishedPostSummaries, runtimeEnv } from '../../lib/db';
+import { allowsStaticPostFallback, getPublishedPostSummaries, getPostOverview, runtimeEnv } from '../../lib/db';
 
 const env = runtimeEnv(Astro.locals);
 const hasDb = Boolean(env?.DB);
 let dbPosts = null;
+let overview: Awaited<ReturnType<typeof getPostOverview>> | null = null;
 let dbUnavailable = !hasDb && !allowsStaticPostFallback(env);
 if (hasDb) {
   try {
-    dbPosts = await getPublishedPostSummaries(env, 'en');
+    const [latest, stats] = await Promise.all([getPublishedPostSummaries(env, 'en', 5), getPostOverview(env, 'en')]);
+    overview = stats;
+    dbPosts = [...new Map([...stats.featured, ...(latest ?? [])].map((post) => [post.id, post])).values()];
   } catch (error) {
     dbUnavailable = true;
     console.error(JSON.stringify({
@@ -29,5 +32,5 @@ if (dbUnavailable) {
 {dbUnavailable
   ? <PublicContentUnavailable lang="en" canonicalPath="/en/" />
   : hasDb
-    ? <DbHomePage lang="en" posts={dbPosts ?? []} />
+    ? <DbHomePage lang="en" posts={dbPosts ?? []} total={overview?.total} topicsTotal={overview?.tagCount} />
     : <HomePage lang="en" />}

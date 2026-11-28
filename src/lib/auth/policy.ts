@@ -35,7 +35,7 @@ export const canManageLinks = canCreatePost;
 export function canEditPost(user: AuthenticatedUser, post: OwnedPost): boolean {
   return user.active && (
     user.role === 'owner'
-    || (post.authorId === user.id && post.status !== 'archived')
+    || (user.role === 'editor' && post.authorId === user.id && post.status !== 'archived')
   );
 }
 
@@ -52,5 +52,5 @@ export function canSetPostStatus(
 
 /** 所有者可以删除任何文章；编辑只能删除自己名下的文章（含已被撤回的）。 */
 export function canDeletePost(user: AuthenticatedUser, post: OwnedPost): boolean {
-  return user.active && (user.role === 'owner' || post.authorId === user.id);
+  return user.active && (user.role === 'owner' || (user.role === 'editor' && post.authorId === user.id));
 }

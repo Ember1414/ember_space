@@ -1,0 +1,24 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import DbPostPage from '../../components/DbPostPage.astro';
+import { getPostById, runtimeEnv } from '../../lib/db';
+import { resolvePostPreview } from '../../lib/post-workflow';
+
+export const prerender = false;
+Astro.response.headers.set('Cache-Control', 'no-store, private');
+Astro.response.headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+Astro.response.headers.set('Referrer-Policy', 'no-referrer');
+const env = runtimeEnv(Astro.locals);
+let post = null;
+try {
+  const id = env.DB ? await resolvePostPreview(env.DB, Astro.params.token ?? '') : null;
+  post = id ? await getPostById(env, id) : null;
+} catch { Astro.response.status = 503; }
+if (!post && Astro.response.status !== 503) Astro.response.status = 404;
+const lang = post?.lang ?? 'zh';
+---
+<BaseLayout lang={lang} title={post ? `${post.title} · 预览` : '预览不可用'} noindex>
+  <aside class="preview-notice" role="status">{post ? '文章预览 · 此链接有效期为 24 小时，显示最近保存的内容。' : '预览链接已失效、已被撤销，或文章暂时不可用。'}</aside>
+  {post && <DbPostPage lang={lang} post={post} preview />}
+</BaseLayout>
+<style>.preview-notice { padding: 16px; margin-block: 24px; border: 1px solid var(--border); background: var(--surface); color: var(--text-muted); }</style>

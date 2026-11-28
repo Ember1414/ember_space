@@ -3,21 +3,22 @@ import { ArrowLeft } from 'lucide-astro';
 import Giscus from './Giscus.astro';
 import PostReadingEnhancements from './PostReadingEnhancements.astro';
 import PostToc from './PostToc.astro';
-import type { AuthorCard, PostRecord, PostSummary } from '../lib/db';
+import type { AuthorCard, PostRecord, PostSummary, PostContext } from '../lib/db';
 import { t, tf, type Lang } from '../i18n/ui';
 import { buildPostToc } from '../lib/posts/toc';
 import '../styles/pages/post.css';
+import { formatDate } from '../lib/date';
 
-interface Props { lang: Lang; post: PostRecord; posts?: PostSummary[]; author?: AuthorCard | null; }
-const { lang, post, posts = [], author = null } = Astro.props;
+interface Props { lang: Lang; post: PostRecord; posts?: PostSummary[]; author?: AuthorCard | null; preview?: boolean; context?: PostContext | null; }
+const { lang, post, posts = [], author = null, preview = false, context = null } = Astro.props;
 const base = lang === 'en' ? '/en' : '';
-const fmt = (value: string) => value.slice(0, 10);
+const fmt = (value: string) => formatDate(value, lang);
 const minutes = Math.max(1, Math.round(post.bodyLength / 400));
 const currentIndex = posts.findIndex((item) => item.slug === post.slug);
-const older = currentIndex >= 0 ? posts[currentIndex + 1] : null;
-const newer = currentIndex > 0 ? posts[currentIndex - 1] : null;
+const older = context ? context.older : currentIndex >= 0 ? posts[currentIndex + 1] : null;
+const newer = context ? context.newer : currentIndex > 0 ? posts[currentIndex - 1] : null;
 const tagSet = new Set(post.tags);
-const related = posts
+const related = context ? context.related : posts
   .filter((item) => item.slug !== post.slug)
   .map((item) => ({ item, score: item.tags.filter((tag) => tagSet.has(tag)).length }))
   .filter(({ score }) => score > 0)
@@ -56,7 +57,7 @@ const toc = buildPostToc(post.headings);
     )}
     {related.length > 0 && <section class="related-posts" aria-labelledby="related-posts-title" data-pagefind-ignore><h2 id="related-posts-title">{t(lang, 'post.related')}</h2><ul>{related.map((item) => <li><a href={`${base}/posts/${item.slug}/`}><span>{item.title}</span><time datetime={item.pubDate}>{fmt(item.pubDate)}</time></a></li>)}</ul></section>}
     {(older || newer) && <nav class="post-nav" aria-label={lang === 'zh' ? '文章导航' : 'Post navigation'} data-pagefind-ignore>{older ? <a class="post-nav-link post-nav-link--older" href={`${base}/posts/${older.slug}/`} rel="prev"><small>{t(lang, 'post.older')}</small><span>{older.title}</span></a> : <span></span>}{newer && <a class="post-nav-link post-nav-link--newer" href={`${base}/posts/${newer.slug}/`} rel="next"><small>{t(lang, 'post.newer')}</small><span>{newer.title}</span></a>}</nav>}
-    <div data-pagefind-ignore><Giscus lang={lang} /></div>
+    {!preview && <div data-pagefind-ignore><Giscus lang={lang} /></div>}
   </article>
   {toc.length > 0 && <PostToc items={toc} lang={lang} variant="desktop" />}
 </div>

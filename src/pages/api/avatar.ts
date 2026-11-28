@@ -1,8 +1,9 @@
 import type { APIContext } from 'astro';
 import { authorizeWrite, errorResponse, json } from '../../lib/auth/http';
-import { newImageKey, sniffImageFormat } from '../../lib/images';
-import { imageStorageAvailable, putImage } from '../../lib/imageStore';
-import { setAvatarUrl } from '../../lib/profile';
+import { isValidImageKey, newImageKey, sniffImageFormat } from '../../lib/images';
+import { deleteImage, imageStorageAvailable, putImage } from '../../lib/imageStore';
+import { isImageReferenced } from '../../lib/image-references';
+import { readImageUploadFile } from '../../lib/image-upload';
 
 export const prerender = false;
 
@@ -14,16 +15,8 @@ export async function POST(context: APIContext): Promise<Response> {
   if (auth instanceof Response) return auth;
   if (!imageStorageAvailable(auth.env)) return errorResponse(503, '图片存储暂时不可用。');
 
-  let form: FormData;
-  try {
-    form = await context.request.formData();
-  } catch {
-    return errorResponse(400, '请求格式无效。');
-  }
-
-  const file = form.get('file');
-  if (!(file instanceof File) || file.size === 0) return errorResponse(400, '缺少头像文件。');
-  if (file.size > AVATAR_MAX_BYTES) return errorResponse(413, '头像不能超过 2MB。');
+  const file = await readImageUploadFile(context.request, AVATAR_MAX_BYTES);
+  if (file instanceof Response) return file;
 
   const bytes = new Uint8Array(await file.arrayBuffer());
   const format = sniffImageFormat(bytes);
@@ -32,10 +25,23 @@ export async function POST(context: APIContext): Promise<Response> {
   }
 
   const userId = auth.session.user.id;
+  const previous = await auth.db.prepare('SELECT avatar_url AS url FROM users WHERE id = ?').bind(userId).first<{ url: string | null }>();
+  if (!previous) return errorResponse(409, '账号状态已变更。');
   const key = newImageKey(format, { kind: 'avatar', userId });
   await putImage(auth.env, key, bytes, format);
 
   const url = `/images/${key}`;
-  await setAvatarUrl(auth.db, userId, url);
+  const updated = await auth.db.prepare('UPDATE users SET avatar_url = ?, updated_at = ? WHERE id = ? AND avatar_url IS ? AND active = 1 RETURNING id')
+    .bind(url, new Date().toISOString(), userId, previous.url).first<{ id: string }>();
+  if (!updated) {
+    await deleteImage(auth.env, key);
+    return errorResponse(409, '头像或账号状态已变更，请刷新后重试。');
+  }
+  // Only remove an unreferenced object in this user's own avatar namespace.
+  const oldKey = previous.url?.startsWith(`/images/avatars/${userId}/`) ? previous.url.slice('/images/'.length) : null;
+  if (oldKey && isValidImageKey(oldKey)) {
+    try { if (!await isImageReferenced(auth.db, oldKey)) await deleteImage(auth.env, oldKey); }
+    catch { console.warn(JSON.stringify({ event: 'old_avatar_cleanup_deferred' })); }
+  }
   return json({ url }, 201);
 }

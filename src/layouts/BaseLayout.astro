@@ -1,7 +1,7 @@
 ---
 import Footer from '../components/Footer.astro';
 import Header from '../components/Header.astro';
-import emberHero from '../assets/ember-hero.webp';
+import { jsonLd, siteSchema } from '../lib/seo';
 import { SITE } from '../consts';
 import { SITE_I18N, t, type Lang } from '../i18n/ui';
 import '../styles/global.css';
@@ -19,6 +19,8 @@ interface Props {
   publishedDate?: Date;
   updatedDate?: Date;
   noindex?: boolean;
+  structuredData?: Record<string, unknown>;
+  authorName?: string;
 }
 
 const {
@@ -34,6 +36,8 @@ const {
   publishedDate,
   updatedDate,
   noindex = false,
+  structuredData,
+  authorName = SITE.author,
 } = Astro.props;
 
 const pageTitle = title ? `${title} · ${SITE.title}` : `${SITE.title} — ${SITE_I18N[lang].tagline}`;
@@ -41,7 +45,16 @@ const desc = description ?? SITE_I18N[lang].description;
 const canonicalUrl = new URL(canonicalPath ?? Astro.url.pathname, Astro.site ?? SITE.url);
 const alternateLang: Lang = lang === 'zh' ? 'en' : 'zh';
 const alternateUrl = alternatePath ? new URL(alternatePath, Astro.site ?? SITE.url) : null;
-const imageUrl = new URL(image ?? emberHero.src, Astro.site ?? SITE.url).href;
+const siteUrl = new URL(Astro.site ?? SITE.url);
+const imageUrl = new URL(image ?? '/og-default.png', siteUrl).href;
+const schemas: Record<string, unknown>[] = siteSchema(siteUrl, lang);
+if (pageType === 'article' && publishedDate) schemas.push({ '@type': 'Article',
+  headline: title, description: desc, image: imageUrl, mainEntityOfPage: canonicalUrl.href, url: canonicalUrl.href,
+  datePublished: publishedDate.toISOString(), dateModified: (updatedDate ?? publishedDate).toISOString(),
+  inLanguage: lang === 'zh' ? 'zh-CN' : 'en', author: { '@type': 'Person', name: authorName },
+  publisher: { '@id': new URL('/#person', siteUrl).href },
+});
+if (structuredData) schemas.push(structuredData);
 ---
 
 <!doctype html>
@@ -71,11 +84,14 @@ const imageUrl = new URL(image ?? emberHero.src, Astro.site ?? SITE.url).href;
     <meta property="og:locale" content={lang === 'zh' ? 'zh_CN' : 'en_US'} />
     {alternateUrl && <meta property="og:locale:alternate" content={alternateLang === 'zh' ? 'zh_CN' : 'en_US'} />}
     <meta property="og:image" content={imageUrl} />
+    {!image && <><meta property="og:image:width" content="1200" /><meta property="og:image:height" content="630" /><meta property="og:image:type" content="image/png" /></>}
     <meta property="og:image:alt" content={title ?? SITE.title} />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={pageTitle} />
     <meta name="twitter:description" content={desc} />
     <meta name="twitter:image" content={imageUrl} />
+    <meta name="twitter:image:alt" content={title ?? SITE.title} />
+    {!noindex && <script is:inline type="application/ld+json" set:html={jsonLd({ '@context': 'https://schema.org', '@graph': schemas })}></script>}
     {publishedDate && <meta property="article:published_time" content={publishedDate.toISOString()} />}
     {updatedDate && <meta property="article:modified_time" content={updatedDate.toISOString()} />}
     <script is:inline>

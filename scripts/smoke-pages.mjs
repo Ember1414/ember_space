@@ -96,12 +96,10 @@ async function availablePort(requestedPort) {
   });
 }
 
-function startPagesServer({ port, inspectorPort, stateDirectory, runtimeDirectory }) {
+function startPagesServer({ port, inspectorPort, stateDirectory, runtimeDirectory, maintenanceConfig }) {
   const args = [
     wranglerEntry,
-    'pages',
-    'dev',
-    pagesDirectory,
+    ...(maintenanceConfig ? ['dev', '--config', maintenanceConfig, '--test-scheduled'] : ['pages', 'dev', pagesDirectory]),
     '--ip',
     '127.0.0.1',
     '--port',
@@ -234,7 +232,7 @@ function postInput({ slug, title, body, status = 'draft' }) {
   };
 }
 
-async function runSmoke(baseUrl, fixture) {
+async function runSmoke(baseUrl, fixture, maintenanceUrl, runtimeDirectory, stateDirectory) {
   const state = {
     editorId: null,
     projectId: null,
@@ -568,6 +566,25 @@ async function runSmoke(baseUrl, fixture) {
     expectStatus(invite, 403, 'editor invitation creation');
   });
 
+  await check('avatar replacement removes unused objects and the gallery reports protected references', async () => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jU1sAAAAASUVORK5CYII=', 'base64');
+    const avatar = async () => {
+      const form = new FormData(); form.append('file', new File([png], 'avatar.png', { type: 'image/png' }));
+      const result = await request(baseUrl, '/api/avatar', { method: 'POST', cookie: editor.cookie, csrf: editor.csrf, body: form });
+      expectStatus(result, 201, 'avatar upload'); return result.data.url;
+    };
+    const oldUrl = await avatar();
+    const currentUrl = await avatar();
+    const images = await request(baseUrl, '/api/images', { cookie: editor.cookie });
+    expectStatus(images, 200, 'paginated gallery');
+    assert.equal(images.data.cursor, null);
+    assert.ok(!images.data.images.some((image) => `/images/${image.key}` === oldUrl), 'Unused old avatar remains in storage.');
+    assert.equal(images.data.images.find((image) => `/images/${image.key}` === currentUrl)?.referenced, true);
+    expectStatus(await request(baseUrl, '/api/search/rebuild', { method: 'POST', cookie: editor.cookie, csrf: editor.csrf }), 403, 'editor cannot rebuild index');
+    expectStatus(await request(baseUrl, '/api/search/rebuild', { method: 'POST', cookie: owner.cookie }), 403, 'index rebuild CSRF protection');
+    expectStatus(await request(baseUrl, '/api/search/rebuild', { method: 'POST', cookie: owner.cookie, csrf: owner.csrf }), 200, 'owner queues index rebuild');
+  });
+
   await check('editors manage rich links and visibility filters update both languages immediately', async () => {
     const unauthenticated = await request(baseUrl, '/api/links');
     expectStatus(unauthenticated, 401, 'unauthenticated link listing');
@@ -726,15 +743,61 @@ async function runSmoke(baseUrl, fixture) {
     });
     expectStatus(tempPost, 201, 'editor temp draft creation');
 
+    const postPath = `/api/posts/${tempPost.data.id}`;
+    const share = await request(baseUrl, `${postPath}/preview`, { method: 'POST', cookie: editor.cookie, csrf: editor.csrf });
+    expectStatus(share, 200, 'create draft preview');
+    const preview = await request(baseUrl, share.data.path);
+    expectStatus(preview, 200, 'anonymous valid draft preview');
+    assert.ok(preview.text.includes('Temporary editor post'));
+    assert.ok(!preview.text.includes('giscus.app/client.js'), 'Preview must not load comments.');
+    assert.match(preview.response.headers.get('cache-control'), /no-store/);
+    assert.match(preview.response.headers.get('x-robots-tag'), /noindex/);
+    assert.equal(preview.response.headers.get('referrer-policy'), 'no-referrer');
+
+    const scheduled = await request(baseUrl, postPath, { method: 'PATCH', cookie: editor.cookie, csrf: editor.csrf,
+      json: { title: `Scheduled ${fixture.runId}`, publishAt: new Date(Date.now() + 86400000).toISOString(), expectedVersion: 1 } });
+    expectStatus(scheduled, 200, 'schedule future draft');
+    const versions = await request(baseUrl, `${postPath}/revisions`, { cookie: editor.cookie });
+    expectStatus(versions, 200, 'list revision history');
+    assert.equal(versions.data.revisions.length, 1);
+    const old = await request(baseUrl, `${postPath}/revisions?version=1`, { cookie: editor.cookie });
+    expectStatus(old, 200, 'read historical content');
+    assert.equal(old.data.revision.body, '# Temporary editor post');
+    const recovered = await request(baseUrl, `${postPath}/revisions`, { method: 'POST', cookie: editor.cookie, csrf: editor.csrf,
+      json: { revisionVersion: 1, expectedVersion: 2 } });
+    expectStatus(recovered, 200, 'restore historical content');
+    assert.equal(recovered.data.post.title, tempPost.data.post.title);
+    assert.equal(recovered.data.post.status, 'draft');
+    assert.equal(recovered.data.post.publishAt, scheduled.data.post.publishAt);
+    const staleRestore = await request(baseUrl, `${postPath}/revisions`, { method: 'POST', cookie: editor.cookie, csrf: editor.csrf,
+      json: { revisionVersion: 1, expectedVersion: 2 } });
+    expectStatus(staleRestore, 409, 'reject stale revision restore');
+
     const deleted = await request(baseUrl, `/api/posts/${tempPost.data.id}`, {
       method: 'DELETE',
       cookie: editor.cookie,
       csrf: editor.csrf,
+      json: { expectedVersion: 3 },
     });
     expectStatus(deleted, 200, 'editor deleting own post');
 
     const gone = await request(baseUrl, `/api/posts/${tempPost.data.id}`, { cookie: editor.cookie });
     expectStatus(gone, 404, 'deleted own post lookup');
+    expectStatus(await request(baseUrl, share.data.path), 404, 'trash revokes preview link');
+    const trash = await request(baseUrl, '/api/posts?trash=true', { cookie: editor.cookie });
+    expectStatus(trash, 200, 'list own trash');
+    assert.ok(trash.data.posts.some((post) => post.id === tempPost.data.id));
+    const restored = await request(baseUrl, postPath, { method: 'PATCH', cookie: editor.cookie, csrf: editor.csrf,
+      json: { action: 'restore', expectedVersion: 4 } });
+    expectStatus(restored, 200, 'restore own trash');
+    const readBack = await request(baseUrl, postPath, { cookie: editor.cookie });
+    assert.equal(readBack.data.post.status, 'draft');
+    assert.equal(readBack.data.post.publishAt, null);
+    expectStatus(await request(baseUrl, share.data.path), 404, 'restoring article cannot revive preview');
+    const revoke = await request(baseUrl, `${postPath}/preview`, { method: 'POST', cookie: editor.cookie, csrf: editor.csrf });
+    expectStatus(revoke, 200, 'create second preview');
+    expectStatus(await request(baseUrl, `${postPath}/preview`, { method: 'DELETE', cookie: editor.cookie, csrf: editor.csrf }), 200, 'revoke previews');
+    expectStatus(await request(baseUrl, revoke.data.path), 404, 'revoked link is unusable');
   });
 
   await check('post updates require a version and reject stale concurrent writes', async () => {
@@ -796,6 +859,8 @@ async function runSmoke(baseUrl, fixture) {
     const detail = await request(baseUrl, `/posts/${fixture.editorPostSlug}/?smoke=${fixture.runId}`);
     expectStatus(detail, 200, 'published public detail');
     assert.ok(detail.text.includes(fixture.bodyMarker), 'Published body is absent from the public detail page.');
+    assert.ok(detail.text.includes('application/ld+json') && detail.text.includes('"@type":"Article"'), 'Article structured data is missing.');
+    assert.ok(detail.text.includes('/og-default.png'), 'Article fallback share image is missing.');
 
     const homepage = await request(baseUrl, `/?smoke=${fixture.runId}`);
     expectStatus(homepage, 200, 'published homepage');
@@ -816,6 +881,24 @@ async function runSmoke(baseUrl, fixture) {
     const sitemap = await request(baseUrl, `/sitemap-posts.xml?smoke=${fixture.runId}`);
     expectStatus(sitemap, 200, 'published sitemap');
     assert.ok(sitemap.text.includes(fixture.editorPostSlug), 'Published post is absent from the sitemap.');
+  });
+
+  await check('maintenance Cron publishes due drafts and builds the independent FTS index', async () => {
+    const scheduled = await request(baseUrl, `/api/posts/${state.ownerPostId}`, { method: 'PATCH', cookie: owner.cookie, csrf: owner.csrf,
+      json: { publishAt: new Date(Date.now() + 2000).toISOString(), expectedVersion: state.ownerPostVersion } });
+    expectStatus(scheduled, 200, 'prepare Cron publication');
+    await new Promise((resolveWait) => setTimeout(resolveWait, 2200));
+    const tick = await request(maintenanceUrl, `/__scheduled?cron=${encodeURIComponent('* * * * *')}`);
+    expectStatus(tick, 200, 'maintenance scheduled event');
+    const published = await request(baseUrl, `/api/posts/${state.ownerPostId}`, { cookie: owner.cookie });
+    assert.equal(published.data.post.status, 'published');
+    assert.equal(published.data.post.publishAt, null);
+    const indexed = await runWrangler(['d1', 'execute', 'ember-search', '--local', '--persist-to', stateDirectory, '--json', '--command',
+      `SELECT count(*) AS total FROM search_documents WHERE id = ${sqlString(state.editorPostId)}`], 'Check FTS index', { cwd: runtimeDirectory });
+    assert.equal(JSON.parse(indexed)[0].results[0].total, 1, 'Cron did not write the search index.');
+    const results = await request(baseUrl, `/api/search/posts?q=${encodeURIComponent(fixture.bodyMarker)}&lang=zh`);
+    expectStatus(results, 200, 'indexed search');
+    assert.ok(results.data.results.some((result) => result.url.includes(fixture.editorPostSlug)));
   });
 
   await check('owner withdraws another author post and public surfaces update immediately', async () => {
@@ -860,20 +943,60 @@ async function runSmoke(baseUrl, fixture) {
     const sitemap = await request(baseUrl, `/sitemap-posts.xml?smoke=${fixture.runId}`);
     expectStatus(sitemap, 200, 'archived sitemap');
     assert.ok(!sitemap.text.includes(fixture.editorPostSlug), 'Archived post remains in the sitemap.');
+    const search = await request(baseUrl, `/api/search/posts?q=${encodeURIComponent(fixture.bodyMarker)}&lang=zh`);
+    assert.equal(search.data.results.length, 0, 'Stale search index leaked a withdrawn article.');
   });
 
   await check('owner deletes both posts', async () => {
     for (const postId of [state.editorPostId, state.ownerPostId]) {
+      const before = await request(baseUrl, `/api/posts/${postId}`, { cookie: owner.cookie });
       const deleted = await request(baseUrl, `/api/posts/${postId}`, {
         method: 'DELETE',
         cookie: owner.cookie,
         csrf: owner.csrf,
+        json: { expectedVersion: before.data.post.version },
       });
       expectStatus(deleted, 200, `owner delete ${postId}`);
     }
 
     const missing = await request(baseUrl, `/api/posts/${state.editorPostId}`, { cookie: owner.cookie });
     expectStatus(missing, 404, 'deleted post lookup');
+    const trash = await request(baseUrl, '/api/posts?trash=true', { cookie: owner.cookie });
+    const archivedPost = trash.data.posts.find((post) => post.id === state.editorPostId);
+    expectStatus(await request(baseUrl, `/api/posts/${state.editorPostId}`, { method: 'PATCH', cookie: editor.cookie, csrf: editor.csrf,
+      json: { action: 'restore', expectedVersion: archivedPost.version } }), 403, 'editor cannot restore owner-withdrawn trash');
+    expectStatus(await request(baseUrl, `/api/posts/${state.editorPostId}`, { method: 'DELETE', cookie: editor.cookie, csrf: editor.csrf,
+      json: { permanent: true, expectedVersion: archivedPost.version } }), 403, 'editor cannot purge article history');
+    const stalePurge = await request(baseUrl, `/api/posts/${state.editorPostId}`, { method: 'DELETE', cookie: owner.cookie, csrf: owner.csrf,
+      json: { permanent: true, expectedVersion: archivedPost.version - 1 } });
+    expectStatus(stalePurge, 409, 'stale purge is rejected');
+    expectStatus(await request(baseUrl, `/api/posts/${state.editorPostId}`, { method: 'DELETE', cookie: owner.cookie, csrf: owner.csrf,
+      json: { permanent: true, expectedVersion: archivedPost.version } }), 200, 'owner purges trashed article and revisions');
+  });
+
+  await check('public article and tag pagination preserve totals, canonical URLs and older featured picks', async () => {
+    const articles = [];
+    for (let index = 0; index < 13; index++) {
+      const created = await request(baseUrl, '/api/posts', { method: 'POST', cookie: owner.cookie, csrf: owner.csrf,
+        json: { ...postInput({ slug: `pagination-${fixture.runId}-${index}`, title: `Pagination ${fixture.runId} ${index}`, body: '# Pagination', status: 'published' }),
+          pubDate: index === 0 ? '2020-01-01' : '2020-01-02', tags: ['smoke-pagination'], featured: index === 0 } });
+      expectStatus(created, 201, 'pagination fixture'); articles.push(created.data.id);
+    }
+    const first = await request(baseUrl, '/posts/');
+    assert.ok(first.text.includes(`Pagination ${fixture.runId} 0`), 'Old featured post disappeared from page one.');
+    const second = await request(baseUrl, '/posts/?page=2');
+    expectStatus(second, 200, 'second public page');
+    assert.equal((second.text.match(/class="post-item"/g) || []).length, 1);
+    assert.ok(second.text.includes('/posts/?page=2'), 'Pagination canonical URL lost page number.');
+    const topic = await request(baseUrl, '/tags/smoke-pagination/?page=2');
+    expectStatus(topic, 200, 'second topic page');
+    assert.equal((topic.text.match(/class="post-item"/g) || []).length, 1);
+    const home = await request(baseUrl, '/');
+    assert.ok(home.text.includes(`Pagination ${fixture.runId} 0`), 'Limited home query lost old featured article.');
+    for (const id of articles) {
+      expectStatus(await request(baseUrl, `/api/posts/${id}`, { method: 'DELETE', cookie: owner.cookie, csrf: owner.csrf, json: { expectedVersion: 1 } }), 200, 'trash pagination fixture');
+      expectStatus(await request(baseUrl, `/api/posts/${id}`, { method: 'DELETE', cookie: owner.cookie, csrf: owner.csrf, json: { expectedVersion: 2, permanent: true } }), 200, 'purge pagination fixture');
+    }
   });
 
   await check('owner suspends and restores the editor without reviving an old session', async () => {
@@ -1018,12 +1141,13 @@ async function main() {
 
   const temporaryDirectory = await mkdtemp(join(tmpdir(), temporaryPrefix));
   assertTemporaryDirectory(temporaryDirectory);
-  const stateDirectory = join(temporaryDirectory, 'wrangler-state');
+  const stateDirectory = join(temporaryDirectory, '.wrangler', 'state');
   const envFile = join(temporaryDirectory, '.dev.vars');
   const cleanupFile = join(temporaryDirectory, 'cleanup.sql');
   await mkdir(stateDirectory, { recursive: true });
   await copyFile(join(projectRoot, 'wrangler.toml'), join(temporaryDirectory, 'wrangler.toml'));
   await cp(join(projectRoot, 'migrations'), join(temporaryDirectory, 'migrations'), { recursive: true });
+  await cp(join(projectRoot, 'search-migrations'), join(temporaryDirectory, 'search-migrations'), { recursive: true });
   await writeFile(
     envFile,
     `INITIAL_SETUP_KEY=${fixture.setupKey}\nSESSION_SECRET=${fixture.sessionSecret}\nENVIRONMENT=production\n`,
@@ -1031,6 +1155,7 @@ async function main() {
   );
 
   let pagesServer;
+  let maintenanceServer;
   let databaseReady = false;
   let failure;
   const cleanupFailures = [];
@@ -1047,6 +1172,7 @@ async function main() {
       stateDirectory,
     ], 'Local D1 migrations', { cwd: temporaryDirectory });
     databaseReady = true;
+    await runWrangler(['d1', 'migrations', 'apply', 'ember-search', '--local', '--persist-to', stateDirectory], 'Local search migrations', { cwd: temporaryDirectory });
 
     const snapshotTime = new Date().toISOString();
     const repositories = JSON.parse(await readFile(join(projectRoot, 'src/data/github-repos.json'), 'utf8'));
@@ -1069,15 +1195,43 @@ async function main() {
     await waitForServer(baseUrl, pagesServer);
     console.log(`[smoke] Pages ready at ${baseUrl}`);
 
-    await runSmoke(baseUrl, fixture);
+    const maintenanceConfig = join(temporaryDirectory, 'maintenance.json');
+    const maintenance = JSON.parse(await readFile(join(projectRoot, 'workers/wrangler.jsonc'), 'utf8'));
+    maintenance.main = join(projectRoot, 'workers/maintenance.ts');
+    for (const binding of maintenance.d1_databases) binding.migrations_dir = join(projectRoot, binding.binding === 'DB' ? 'migrations' : 'search-migrations');
+    await writeFile(maintenanceConfig, JSON.stringify(maintenance), 'utf8');
+    const maintenancePort = await availablePort();
+    maintenanceServer = startPagesServer({ port: maintenancePort, inspectorPort: await availablePort(), stateDirectory, runtimeDirectory: temporaryDirectory, maintenanceConfig });
+    const maintenanceUrl = `http://127.0.0.1:${maintenancePort}`;
+    await waitForServer(maintenanceUrl, maintenanceServer);
+
+    await runSmoke(baseUrl, fixture, maintenanceUrl, temporaryDirectory, stateDirectory);
+    const exported = join(temporaryDirectory, 'restore-check.sql');
+    await runWrangler(['d1', 'export', 'ember-db', '--local', '--output', exported], 'Export primary database', { cwd: temporaryDirectory });
+    await runProcess(process.execPath, ['--input-type=module', '-e', `
+      import { readFileSync } from 'node:fs';
+      import { DatabaseSync } from 'node:sqlite';
+      import assert from 'node:assert/strict';
+      const restored = new DatabaseSync(':memory:');
+      restored.exec('PRAGMA foreign_keys = OFF');
+      restored.exec(readFileSync(process.argv[1], 'utf8'));
+      assert.equal(restored.prepare('PRAGMA foreign_key_check').all().length, 0);
+      assert.equal(restored.prepare("SELECT count(*) AS total FROM sqlite_master WHERE sql LIKE '%CREATE VIRTUAL TABLE%'").get().total, 0);
+      assert.ok(restored.prepare('SELECT count(*) AS total FROM projects').get().total > 0);
+      assert.ok(restored.prepare("SELECT count(*) AS total FROM sqlite_master WHERE name = 'posts_queue_search_update'").get().total === 1);
+      restored.close();
+    `, exported], 'Restore exported primary database', { cwd: temporaryDirectory });
+    console.log('[smoke] ok - primary database exports and restores independently of FTS');
   } catch (error) {
     failure = error;
     if (pagesServer?.serverOutput()) {
       console.error(`[smoke] Wrangler log tail:\n${pagesServer.serverOutput()}`);
     }
+    if (maintenanceServer?.serverOutput()) console.error(`[smoke] Maintenance log tail:\n${maintenanceServer.serverOutput()}`);
   } finally {
     try {
       await stopPagesServer(pagesServer);
+      await stopPagesServer(maintenanceServer);
     } catch (error) {
       cleanupFailures.push(error);
     }

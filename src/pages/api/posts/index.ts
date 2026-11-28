@@ -23,14 +23,26 @@ export const GET: APIRoute = async (context) => {
     if (auth instanceof Response) return auth;
     if (auth.session.user.role === 'reader') return errorResponse(403, '没有访问后台内容的权限。');
     const owner = auth.session.user.role === 'owner';
-    const result = auth.db.prepare(
+    const trash = context.url.searchParams.get('trash') === 'true';
+    const requestedPage = Number(context.url.searchParams.get('page') || 1);
+    const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? Math.min(requestedPage, 100000) : 1;
+    const status = context.url.searchParams.get('status');
+    const where = `p.deleted_at IS ${trash ? 'NOT NULL' : 'NULL'} ${owner ? '' : 'AND p.author_id = ?'}
+      ${!trash && ['draft', 'published', 'archived'].includes(status || '') ? 'AND p.status = ?' : ''}
+      ${!trash && status === 'scheduled' ? "AND p.status = 'draft' AND p.publish_at IS NOT NULL" : ''}`;
+    const bindings = [...(owner ? [] : [auth.session.user.id]),
+      ...(!trash && ['draft', 'published', 'archived'].includes(status || '') ? [status] : [])];
+    const [rows, count, stats] = await Promise.all([
+      auth.db.prepare(
       `SELECT ${MANAGED_POST_SUMMARY_COLUMNS} FROM posts p LEFT JOIN users u ON u.id = p.author_id
-       ${owner ? '' : 'WHERE p.author_id = ?'} ORDER BY p.updated_at DESC`,
-    );
-    const rows = owner
-      ? await result.all<ManagedPostSummaryRow>()
-      : await result.bind(auth.session.user.id).all<ManagedPostSummaryRow>();
-    return json({ posts: rows.results.map(serializeManagedPostSummary) });
+       WHERE ${where} ORDER BY p.updated_at DESC, p.id LIMIT 30 OFFSET ?`,
+      ).bind(...bindings, (page - 1) * 30).all<ManagedPostSummaryRow>(),
+      auth.db.prepare(`SELECT count(*) AS total FROM posts p WHERE ${where}`).bind(...bindings).first<{ total: number }>(),
+      auth.db.prepare(`SELECT count(*) AS total, coalesce(sum(status = 'published'), 0) AS published,
+        coalesce(sum(status = 'draft'), 0) AS drafts FROM posts WHERE deleted_at IS NULL ${owner ? '' : 'AND author_id = ?'}`)
+        .bind(...(owner ? [] : [auth.session.user.id])).first(),
+    ]);
+    return json({ posts: rows.results.map(serializeManagedPostSummary), stats, page, pageSize: 30, total: count?.total ?? 0 });
   } catch {
     return errorResponse(500, '文章列表读取失败。');
   }
@@ -52,20 +64,21 @@ export const POST: APIRoute = async (context) => {
 
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
+    if (post.publishAt && post.publishAt <= now) return errorResponse(400, '定时发布时间应晚于当前时间。');
     const created = await auth.db.prepare(
       `INSERT INTO posts (id, slug, title, description, body, pub_date, updated_date, tags, lang,
-        cover, cover_alt, featured, series, translation_key, status, author_id, created_at, updated_at)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        cover, cover_alt, featured, series, translation_key, status, publish_at, author_id, created_at, updated_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
        WHERE EXISTS (
          SELECT 1 FROM users WHERE id = ? AND active = 1 AND role IN ('owner', 'editor')
-       )`,
+       ) RETURNING id`,
     ).bind(
       id, post.slug, post.title, post.description, post.body, post.pubDate, null,
       JSON.stringify(post.tags), post.lang, post.cover, post.coverAlt, post.featured ? 1 : 0,
-      post.series, post.translationKey, post.status, auth.session.user.id, now, now,
+      post.series, post.translationKey, post.status, post.publishAt ?? null, auth.session.user.id, now, now,
       auth.session.user.id,
-    ).run();
-    if (Number(created.meta.changes ?? 0) !== 1) {
+    ).first<{ id: string }>();
+    if (!created) {
       return errorResponse(409, '账号状态或权限已变更，请重新登录。');
     }
     return json({

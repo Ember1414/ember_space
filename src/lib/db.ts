@@ -33,9 +33,10 @@ export interface R2BucketLike {
   ): Promise<unknown>;
   get(key: string): Promise<R2ObjectBodyLike | null>;
   delete(key: string): Promise<void>;
-  list(options?: { limit?: number }): Promise<{
+  list(options?: { limit?: number; cursor?: string }): Promise<{
     objects: Array<{ key: string; uploaded?: string | Date; size?: number }>;
     truncated?: boolean;
+    cursor?: string;
   }>;
 }
 
@@ -44,7 +45,7 @@ export interface KVNamespaceLike {
   get(key: string, type: 'arrayBuffer'): Promise<ArrayBuffer | null>;
   put(key: string, value: ArrayBuffer | Uint8Array): Promise<void>;
   delete(key: string): Promise<void>;
-  list(options?: { limit?: number }): Promise<{ keys: Array<{ name: string }>; list_complete: boolean }>;
+  list(options?: { limit?: number; cursor?: string }): Promise<{ keys: Array<{ name: string }>; list_complete: boolean; cursor?: string }>;
 }
 
 export type Role = 'owner' | 'editor' | 'reader';
@@ -52,6 +53,7 @@ export type PostStatus = 'draft' | 'published' | 'archived';
 
 export interface RuntimeEnv {
   DB?: D1DatabaseLike;
+  SEARCH_DB?: D1DatabaseLike;
   IMAGES?: R2BucketLike;
   IMAGES_KV?: KVNamespaceLike;
   ENVIRONMENT?: string;
@@ -152,6 +154,7 @@ export function runtimeEnv(_locals?: unknown): RuntimeEnv {
   const configuredEnv = cloudflareEnv as unknown as RuntimeEnv;
   return {
     DB: configuredEnv.DB,
+    SEARCH_DB: configuredEnv.SEARCH_DB,
     IMAGES: configuredEnv.IMAGES,
     IMAGES_KV: configuredEnv.IMAGES_KV,
     ENVIRONMENT: configuredEnv.ENVIRONMENT,
@@ -171,16 +174,73 @@ export function allowsStaticPostFallback(env: RuntimeEnv | null | undefined): bo
 export async function getPublishedPostSummaries(
   env: RuntimeEnv | null | undefined,
   lang?: 'zh' | 'en',
+  limit?: number,
 ): Promise<PostSummary[] | null> {
   if (!env?.DB) return null;
-  const where = lang ? 'WHERE status = ? AND lang = ?' : 'WHERE status = ?';
+  const where = lang ? 'WHERE deleted_at IS NULL AND status = ? AND lang = ?' : 'WHERE deleted_at IS NULL AND status = ?';
   const params = lang ? ['published', lang] : ['published'];
   const result = await env.DB.prepare(
-    `SELECT ${POST_SUMMARY_COLUMNS} FROM posts ${where} ORDER BY pub_date DESC, created_at DESC`,
+    `SELECT ${POST_SUMMARY_COLUMNS} FROM posts ${where} ORDER BY pub_date DESC, created_at DESC${limit ? ' LIMIT ?' : ''}`,
   )
-    .bind(...params)
+    .bind(...params, ...(limit ? [Math.min(1000, Math.max(1, Math.floor(limit)))] : []))
     .all<PostSummaryRow>();
   return result.results.map(mapPostSummary);
+}
+
+export const POST_PAGE_SIZE = 12;
+export function postPageNumber(value: string | null): number {
+  const page = Number(value || 1);
+  return Number.isSafeInteger(page) && page > 0 ? Math.min(page, 100000) : 1;
+}
+
+export interface PostPageResult { posts: PostSummary[]; total: number; page: number; pages: number; }
+export async function getPublishedPostPage(env: RuntimeEnv, lang: 'zh' | 'en', requestedPage = 1, tag?: string): Promise<PostPageResult> {
+  if (!env.DB) throw new Error('Database unavailable');
+  const where = `status = 'published' AND deleted_at IS NULL AND lang = ?${tag !== undefined
+    ? ' AND id IN (SELECT post_id FROM post_tags WHERE tag = ?)' : ''}`;
+  const parameters = [lang, ...(tag !== undefined ? [tag] : [])];
+  const count = await env.DB.prepare(`SELECT count(*) AS total FROM posts WHERE ${where}`).bind(...parameters).first<{ total: number }>();
+  const total = Number(count?.total ?? 0);
+  const pages = Math.max(1, Math.ceil(total / POST_PAGE_SIZE));
+  const page = Math.min(postPageNumber(String(requestedPage)), pages);
+  const rows = await env.DB.prepare(`SELECT ${POST_SUMMARY_COLUMNS} FROM posts WHERE ${where}
+    ORDER BY pub_date DESC, created_at DESC, id LIMIT ? OFFSET ?`).bind(...parameters, POST_PAGE_SIZE, (page - 1) * POST_PAGE_SIZE).all<PostSummaryRow>();
+  return { posts: rows.results.map(mapPostSummary), total, page, pages };
+}
+
+export async function getPostOverview(env: RuntimeEnv, lang: 'zh' | 'en') {
+  if (!env.DB) throw new Error('Database unavailable');
+  const [count, topics, featured, tagCount] = await Promise.all([
+    env.DB.prepare("SELECT count(*) AS total FROM posts WHERE status = 'published' AND deleted_at IS NULL AND lang = ?")
+      .bind(lang).first<{ total: number }>(),
+    env.DB.prepare(`SELECT j.tag, count(*) AS count FROM posts p JOIN post_tags j ON j.post_id = p.id
+      WHERE p.status = 'published' AND p.deleted_at IS NULL AND p.lang = ? GROUP BY j.tag ORDER BY count DESC, tag LIMIT 12`)
+      .bind(lang).all<{ tag: string; count: number }>(),
+    env.DB.prepare(`SELECT ${POST_SUMMARY_COLUMNS} FROM posts
+      WHERE status = 'published' AND deleted_at IS NULL AND lang = ? AND featured = 1 ORDER BY pub_date DESC, created_at DESC LIMIT 2`)
+      .bind(lang).all<PostSummaryRow>(),
+    env.DB.prepare(`SELECT count(DISTINCT j.tag) AS total FROM posts p JOIN post_tags j ON j.post_id = p.id
+      WHERE p.status = 'published' AND p.deleted_at IS NULL AND p.lang = ?`).bind(lang).first<{ total: number }>(),
+  ]);
+  return { total: Number(count?.total ?? 0), tagCount: Number(tagCount?.total ?? 0), topics: topics.results, featured: featured.results.map(mapPostSummary) };
+}
+
+export interface PostContext { older: PostSummary | null; newer: PostSummary | null; related: PostSummary[]; }
+export async function getPostContext(env: RuntimeEnv, post: PostRecord): Promise<PostContext> {
+  if (!env.DB) throw new Error('Database unavailable');
+  const where = "status = 'published' AND deleted_at IS NULL AND lang = ?";
+  const parameters = [post.lang, post.pubDate, post.createdAt, post.id];
+  const [older, newer, related] = await Promise.all([
+    env.DB.prepare(`SELECT ${POST_SUMMARY_COLUMNS} FROM posts WHERE ${where} AND (pub_date, created_at, id) < (?, ?, ?)
+      ORDER BY pub_date DESC, created_at DESC, id DESC LIMIT 1`).bind(...parameters).first<PostSummaryRow>(),
+    env.DB.prepare(`SELECT ${POST_SUMMARY_COLUMNS} FROM posts WHERE ${where} AND (pub_date, created_at, id) > (?, ?, ?)
+      ORDER BY pub_date, created_at, id LIMIT 1`).bind(...parameters).first<PostSummaryRow>(),
+    env.DB.prepare(`SELECT ${POST_SUMMARY_COLUMNS} FROM posts WHERE ${where} AND id <> ?
+      AND id IN (SELECT post_id FROM post_tags WHERE tag IN (SELECT value FROM json_each(?)))
+      ORDER BY (SELECT count(*) FROM post_tags WHERE post_id = posts.id AND tag IN (SELECT value FROM json_each(?))) DESC,
+        pub_date DESC, created_at DESC LIMIT 3`).bind(post.lang, post.id, JSON.stringify(post.tags), JSON.stringify(post.tags)).all<PostSummaryRow>(),
+  ]);
+  return { older: older ? mapPostSummary(older) : null, newer: newer ? mapPostSummary(newer) : null, related: related.results.map(mapPostSummary) };
 }
 
 export async function getPublishedPostSummariesByTag(
@@ -191,8 +251,8 @@ export async function getPublishedPostSummariesByTag(
   if (!env?.DB) return null;
   const result = await env.DB.prepare(
     `SELECT ${POST_SUMMARY_COLUMNS} FROM posts
-      WHERE status = 'published' AND lang = ?
-        AND EXISTS (SELECT 1 FROM json_each(posts.tags) WHERE json_each.value = ?)
+      WHERE deleted_at IS NULL AND status = 'published' AND lang = ?
+        AND id IN (SELECT post_id FROM post_tags WHERE tag = ?)
       ORDER BY pub_date DESC, created_at DESC`,
   ).bind(lang, tag).all<PostSummaryRow>();
   return result.results.map(mapPostSummary);
@@ -206,7 +266,7 @@ export async function getPublishedTranslationSlug(
   if (!env?.DB || !translationKey) return null;
   const row = await env.DB.prepare(
     `SELECT slug FROM posts
-     WHERE status = 'published' AND translation_key = ? AND lang = ?
+     WHERE deleted_at IS NULL AND status = 'published' AND translation_key = ? AND lang = ?
      ORDER BY pub_date DESC, created_at DESC LIMIT 1`,
   ).bind(translationKey, lang).first<{ slug: string }>();
   return row?.slug ?? null;
@@ -220,8 +280,8 @@ export async function hasPublishedPostWithTag(
   if (!env?.DB) return null;
   const row = await env.DB.prepare(
     `SELECT 1 AS found FROM posts
-     WHERE status = 'published' AND lang = ?
-       AND EXISTS (SELECT 1 FROM json_each(posts.tags) WHERE json_each.value = ?)
+     WHERE deleted_at IS NULL AND status = 'published' AND lang = ?
+       AND id IN (SELECT post_id FROM post_tags WHERE tag = ?)
      LIMIT 1`,
   ).bind(lang, tag).first<{ found: number }>();
   return Boolean(row?.found);
@@ -230,7 +290,7 @@ export async function hasPublishedPostWithTag(
 export async function getPostBySlug(env: RuntimeEnv | null | undefined, slug: string): Promise<PostRecord | null> {
   if (!env?.DB) return null;
   const row = await env.DB.prepare(
-    `SELECT ${POST_COLUMNS} FROM posts WHERE slug = ? AND status = 'published' LIMIT 1`,
+    `SELECT ${POST_COLUMNS} FROM posts WHERE deleted_at IS NULL AND slug = ? AND status = 'published' LIMIT 1`,
   )
     .bind(slug)
     .first<PostRow>();
@@ -244,7 +304,7 @@ export async function getPublishedPostBySlug(
 ): Promise<PostRecord | null> {
   if (!env?.DB) return null;
   const row = await env.DB.prepare(
-    `SELECT ${POST_COLUMNS} FROM posts WHERE slug = ? AND lang = ? AND status = 'published' LIMIT 1`,
+    `SELECT ${POST_COLUMNS} FROM posts WHERE deleted_at IS NULL AND slug = ? AND lang = ? AND status = 'published' LIMIT 1`,
   )
     .bind(slug, lang)
     .first<PostRow>();
@@ -254,7 +314,7 @@ export async function getPublishedPostBySlug(
 export async function getPostById(env: RuntimeEnv | null | undefined, id: string): Promise<PostRecord | null> {
   if (!env?.DB) return null;
   const row = await env.DB.prepare(
-    `SELECT ${POST_COLUMNS} FROM posts WHERE id = ? LIMIT 1`,
+    `SELECT ${POST_COLUMNS} FROM posts WHERE deleted_at IS NULL AND id = ? LIMIT 1`,
   )
     .bind(id)
     .first<PostRow>();
@@ -266,7 +326,7 @@ export async function countPosts(env: RuntimeEnv | null | undefined): Promise<{ 
   const row = await env.DB.prepare(
     `SELECT COUNT(*) as total,
       SUM(CASE WHEN status = 'published' THEN 1 ELSE 0 END) as published,
-      SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) as drafts FROM posts`,
+      SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) as drafts FROM posts WHERE deleted_at IS NULL`,
   ).first<{ total: number; published: number; drafts: number }>();
   return row ? { total: Number(row.total), published: Number(row.published), drafts: Number(row.drafts) } : null;
 }

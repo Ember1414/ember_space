@@ -74,6 +74,12 @@ export function parsePostInput(input) {
     return { ok: false, error: '文章状态无效。' };
   }
 
+  const publishAt = input.publishAt ?? null;
+  if (publishAt !== null && (typeof publishAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(publishAt) || !validUpdatedDate(publishAt))) {
+    return { ok: false, error: '定时发布时间必须是有效的 UTC 时间。' };
+  }
+  if (publishAt && status !== 'draft') return { ok: false, error: '只有草稿可以设置定时发布。' };
+
   const suppliedPubDate = input.pubDate !== undefined && input.pubDate !== null && input.pubDate !== '';
   const pubDate = text(input.pubDate, 40) || (suppliedPubDate ? '' : new Date().toISOString().slice(0, 10));
   if (!pubDate || !validCalendarDate(pubDate)) return { ok: false, error: '发布日期无效。' };
@@ -131,6 +137,7 @@ export function parsePostInput(input) {
       series: seriesResult.value,
       translationKey: translationKeyResult.value,
       status,
+      publishAt,
     },
   };
 }

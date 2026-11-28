@@ -18,6 +18,8 @@ export interface ManagedPostRow {
   translationKey: string | null;
   status: PostStatus;
   version: number;
+  publishAt: string | null;
+  deletedAt: string | null;
   authorId: string | null;
   authorName: string | null;
   authorRole: Role | null;
@@ -30,14 +32,14 @@ export type ManagedPostSummaryRow = Omit<ManagedPostRow, 'body'>;
 export const MANAGED_POST_COLUMNS = `p.id, p.slug, p.title, p.description, p.body,
   p.pub_date AS pubDate, p.updated_date AS updatedDate, p.tags, p.lang,
   p.cover, p.cover_alt AS coverAlt, p.featured, p.series,
-  p.translation_key AS translationKey, p.status, p.version, p.author_id AS authorId,
+  p.translation_key AS translationKey, p.status, p.version, p.publish_at AS publishAt, p.deleted_at AS deletedAt, p.author_id AS authorId,
   u.display_name AS authorName, u.role AS authorRole,
   p.created_at AS createdAt, p.updated_at AS updatedAt`;
 
 export const MANAGED_POST_SUMMARY_COLUMNS = `p.id, p.slug, p.title, p.description,
   p.pub_date AS pubDate, p.updated_date AS updatedDate, p.tags, p.lang,
   p.cover, p.cover_alt AS coverAlt, p.featured, p.series,
-  p.translation_key AS translationKey, p.status, p.version, p.author_id AS authorId,
+  p.translation_key AS translationKey, p.status, p.version, p.publish_at AS publishAt, p.deleted_at AS deletedAt, p.author_id AS authorId,
   u.display_name AS authorName, u.role AS authorRole,
   p.created_at AS createdAt, p.updated_at AS updatedAt`;
 
@@ -87,14 +89,34 @@ export async function updateManagedPost(
   const updated = await db.prepare(
     `UPDATE posts SET slug = ?, title = ?, description = ?, body = ?, pub_date = ?, updated_date = ?,
       tags = ?, lang = ?, cover = ?, cover_alt = ?, featured = ?, series = ?, translation_key = ?,
-      status = ?, updated_at = ?, version = version + 1 WHERE id = ? AND version = ?${options.owner ? '' : `
+      status = ?, publish_at = ?, updated_at = ?, version = version + 1 WHERE id = ? AND version = ? AND deleted_at IS NULL
+        AND EXISTS (SELECT 1 FROM users WHERE id = ? AND active = 1 AND role = '${options.owner ? 'owner' : 'editor'}')${options.owner ? '' : `
         AND author_id = ? AND status <> 'archived'
-        AND EXISTS (SELECT 1 FROM users WHERE id = ? AND role = 'editor' AND active = 1)`}`,
+        AND EXISTS (SELECT 1 FROM users WHERE id = ? AND role = 'editor' AND active = 1)`} RETURNING id`,
   ).bind(
     post.slug, post.title, post.description, post.body, post.pubDate, options.now, JSON.stringify(post.tags),
     post.lang, post.cover, post.coverAlt, post.featured ? 1 : 0, post.series, post.translationKey,
-    post.status, options.now, options.id, options.expectedVersion,
+    post.status, post.publishAt ?? null, options.now, options.id, options.expectedVersion, options.userId,
     ...(options.owner ? [] : [options.userId, options.userId]),
-  ).run();
-  return Number(updated.meta.changes ?? 0) === 1;
+  ).first<{ id: string }>();
+  // D1 meta.changes includes trigger writes; RETURNING identifies the CAS row.
+  return Boolean(updated);
+}
+
+export async function findManagedPost(db: D1DatabaseLike, id: string): Promise<ManagedPostRow | null> {
+  return db.prepare(`SELECT ${MANAGED_POST_COLUMNS} FROM posts p LEFT JOIN users u ON u.id = p.author_id WHERE p.id = ? LIMIT 1`)
+    .bind(id).first<ManagedPostRow>();
+}
+
+/** Recover published articles as drafts; preserve an owner's archive decision. */
+export async function moveManagedPost(db: D1DatabaseLike, options: ManagedPostUpdateOptions, restore: boolean): Promise<boolean> {
+  const result = await db.prepare(`UPDATE posts SET deleted_at = ?, publish_at = NULL,
+    status = CASE WHEN status = 'archived' THEN 'archived' ELSE 'draft' END,
+    version = version + 1, updated_at = ? WHERE id = ? AND version = ?
+    AND deleted_at IS ${restore ? 'NOT NULL' : 'NULL'}
+    AND EXISTS (SELECT 1 FROM users WHERE id = ? AND active = 1 AND role = '${options.owner ? 'owner' : 'editor'}')
+    ${options.owner ? '' : `AND author_id = ?${restore ? " AND status <> 'archived'" : ''}`} RETURNING id`)
+    .bind(restore ? null : options.now, options.now, options.id, options.expectedVersion, options.userId,
+      ...(options.owner ? [] : [options.userId])).first<{ id: string }>();
+  return Boolean(result);
 }

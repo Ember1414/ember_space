@@ -450,7 +450,7 @@ a.tag:hover {
   align-items: center;
   color: var(--text-muted);
   font-family: var(--font-mono);
-  font-size: 0.74rem;
+  font-size: 0.75rem;
 }
 
 .post-item-meta--stacked {
@@ -607,7 +607,7 @@ a.tag:hover {
   margin-bottom: 0.25rem;
   color: var(--text-muted);
   font-family: var(--font-mono);
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   text-transform: uppercase;
 }
 
@@ -776,7 +776,7 @@ a.tag:hover {
   margin: 0 0 0.7rem;
   color: var(--text-muted);
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 700;
   text-transform: uppercase;
 }

@@ -1,4 +1,6 @@
 import cachedRepositories from '../data/github-repos.json';
+import { formatDate } from './date';
+import type { Lang } from '../i18n/ui';
 
 export { repositoryUrlKey } from './repoUrl';
 
@@ -17,10 +19,11 @@ export interface Repo {
   latest_release?: { tag: string; url: string; publishedAt: string | null } | null;
 }
 
-export function formatRepositoryDate(value: string | null | undefined): string | null {
+export function formatRepositoryDate(value: string | null | undefined, lang?: Lang): string | null {
   if (!value) return null;
   const date = new Date(value);
   if (!Number.isFinite(date.valueOf())) return null;
+  if (lang) return formatDate(date, lang);
   const year = String(date.getUTCFullYear()).padStart(4, '0');
   const month = String(date.getUTCMonth() + 1).padStart(2, '0');
   const day = String(date.getUTCDate()).padStart(2, '0');

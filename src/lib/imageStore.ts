@@ -71,23 +71,29 @@ export interface ImageEntry {
 }
 
 /** 列出存储中的图片（编辑器图片库用），优先返回最新的。 */
-export async function listImages(env: RuntimeEnv, limit = 200): Promise<ImageEntry[]> {
+export async function listImagePage(env: RuntimeEnv, limit = 24, cursor?: string): Promise<{ images: ImageEntry[]; cursor: string | null }> {
   if (env.IMAGES) {
-    const result = await env.IMAGES.list({ limit });
-    return result.objects
+    const result = await env.IMAGES.list({ limit, ...(cursor ? { cursor } : {}) });
+    const images = result.objects
       .map((object) => ({
         key: object.key,
         uploaded: object.uploaded instanceof Date ? object.uploaded.toISOString() : object.uploaded,
         size: object.size,
       }))
       .sort((a, b) => (b.uploaded ?? '').localeCompare(a.uploaded ?? ''));
+    return { images, cursor: result.truncated ? result.cursor ?? null : null };
   }
   if (env.IMAGES_KV) {
-    const result = await env.IMAGES_KV.list({ limit });
+    const result = await env.IMAGES_KV.list({ limit, ...(cursor ? { cursor } : {}) });
     // KV list 按字典序返回，倒序即近似"最新在前"（key 含时间前缀/uuid）
-    return result.keys.map((key) => ({ key: key.name })).reverse();
+    return { images: result.keys.map((key) => ({ key: key.name })).reverse(), cursor: result.list_complete ? null : result.cursor ?? null };
   }
-  return [];
+  return { images: [], cursor: null };
+}
+
+/** Compatibility helper for callers that only need the first page. */
+export async function listImages(env: RuntimeEnv, limit = 200): Promise<ImageEntry[]> {
+  return (await listImagePage(env, limit)).images;
 }
 
 export async function deleteImage(env: RuntimeEnv, key: string): Promise<void> {

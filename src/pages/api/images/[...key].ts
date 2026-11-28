@@ -19,9 +19,10 @@ export async function DELETE(context: APIContext): Promise<Response> {
   if (!isValidImageKey(key)) return errorResponse(400, '图片地址无效。');
 
   try {
-    if (await isImageReferenced(auth.db, key)) return errorResponse(409, '图片仍被文章、项目或用户资料引用，请先移除引用。');
+    if (await isImageReferenced(auth.db, key)) return errorResponse(409, '图片仍被文章、历史版本、项目、网摘或用户资料引用，请先移除引用。');
     await deleteImage(auth.env, key);
-  } catch {
+  } catch (error) {
+    console.error(JSON.stringify({ event: 'image_delete_failed', error: error instanceof Error ? error.message : String(error) }));
     return errorResponse(500, '删除失败，请稍后重试。');
   }
   return json({ ok: true });

@@ -32,7 +32,7 @@ export const GET: APIRoute = async (context) => {
   if (!env.DB) return unavailable();
 
   try {
-    const results = await searchPublishedPosts(env.DB, parsed.value);
+    const results = await searchPublishedPosts(env.DB, parsed.value, env.SEARCH_DB);
     return json({ results });
   } catch (error) {
     console.error(JSON.stringify({

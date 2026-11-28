@@ -2,18 +2,20 @@
 import TagPage from '../../../components/TagPage.astro';
 import DbTagPage from '../../../components/DbTagPage.astro';
 import PublicContentUnavailable from '../../../components/PublicContentUnavailable.astro';
-import { allowsStaticPostFallback, getPublishedPostSummariesByTag, hasPublishedPostWithTag, runtimeEnv, type PostSummary } from '../../../lib/db';
+import { allowsStaticPostFallback, getPublishedPostPage, postPageNumber, hasPublishedPostWithTag, runtimeEnv, type PostSummary, type PostPageResult } from '../../../lib/db';
 
 export const prerender = false;
 const tag = Astro.params.tag ?? '';
 const env = runtimeEnv(Astro.locals);
 const hasDb = Boolean(env?.DB);
 let dbPosts: PostSummary[] | null = null;
+let pagination: PostPageResult | null = null;
 let alternatePath: string | null = null;
 let dbUnavailable = !hasDb && !allowsStaticPostFallback(env);
 if (hasDb) {
   try {
-    dbPosts = await getPublishedPostSummariesByTag(env, 'en', tag) ?? [];
+    pagination = await getPublishedPostPage(env, 'en', postPageNumber(Astro.url.searchParams.get('page')), tag);
+    dbPosts = pagination.posts;
     if (await hasPublishedPostWithTag(env, 'zh', tag)) {
       alternatePath = `/tags/${encodeURIComponent(tag)}/`;
     }
@@ -26,6 +28,7 @@ if (hasDb) {
     }));
   }
 }
+if (pagination && postPageNumber(Astro.url.searchParams.get('page')) !== pagination.page) return Astro.redirect(`/en/tags/${encodeURIComponent(tag)}/${pagination.page > 1 ? `?page=${pagination.page}` : ''}`);
 if (dbUnavailable) {
   Astro.response.status = 503;
   Astro.response.headers.set('Cache-Control', 'no-store');
@@ -35,5 +38,5 @@ if (dbUnavailable) {
 {dbUnavailable
   ? <PublicContentUnavailable lang="en" canonicalPath={`/en/tags/${encodeURIComponent(tag)}/`} />
   : hasDb
-    ? <DbTagPage lang="en" tag={tag} posts={dbPosts ?? []} alternatePath={alternatePath} />
+    ? <DbTagPage lang="en" tag={tag} posts={dbPosts ?? []} alternatePath={alternatePath} total={pagination?.total} page={pagination?.page} pages={pagination?.pages} />
     : <TagPage lang="en" tag={tag} />}

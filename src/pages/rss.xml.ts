@@ -11,7 +11,7 @@ export async function GET(context: APIContext) {
   const env = runtimeEnv(context.locals);
   if (env?.DB) {
     try {
-      const posts = (await getPublishedPostSummaries(env, 'zh')) ?? [];
+      const posts = (await getPublishedPostSummaries(env, 'zh', 50)) ?? [];
       return rss({
         title: SITE.title,
         description: SITE_I18N.zh.description,

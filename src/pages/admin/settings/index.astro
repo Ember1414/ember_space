@@ -193,6 +193,21 @@ import AdminLayout from '../../../layouts/AdminLayout.astro';
   const healthStatus = document.querySelector<HTMLElement>('[data-health-status]');
   const healthValues = document.querySelector<HTMLElement>('[data-health-values]');
   const healthButton = document.querySelector<HTMLButtonElement>('[data-health-refresh]');
+  const rebuildButton = document.createElement('button');
+  rebuildButton.type = 'button'; rebuildButton.className = 'button button--secondary'; rebuildButton.textContent = '重新索引文章';
+  healthButton?.parentElement?.appendChild(rebuildButton);
+  rebuildButton.addEventListener('click', async () => {
+    if (!confirm('将全部文章加入重建队列？现有搜索会继续可用。')) return;
+    rebuildButton.disabled = true;
+    try {
+      const me = await fetch('/api/auth/me', { credentials: 'include' });
+      const session = await me.json() as { csrfToken?: string };
+      const response = await fetch('/api/search/rebuild', { method: 'POST', credentials: 'include', headers: { 'x-csrf-token': session.csrfToken || '' } });
+      if (!response.ok) { const data = await response.json() as { error?: string }; throw new Error(data.error || '重建失败。'); }
+      await refreshHealth();
+    } catch (error) { if (healthStatus) healthStatus.textContent = String(error); }
+    finally { rebuildButton.disabled = false; }
+  });
   async function refreshHealth() {
     if (healthButton) healthButton.disabled = true;
     try {
@@ -204,11 +219,14 @@ import AdminLayout from '../../../layouts/AdminLayout.astro';
         checkedAt: string; posts: { total: number; published: number; bodyBytes: number };
         projects: { total: number; visible: number }; links: { total: number; visible: number };
         imageStorage: string | null; github: { lastError: string | null; lastSuccessAt: string | null };
+        revisions: { total: number; bytes: number }; search: { bound: boolean; queue: { pending: number; oldest: string | null } }; reminders: string[];
       };
-      if (healthStatus) healthStatus.textContent = `数据库连接正常 · ${new Date(data.checkedAt).toLocaleString('zh-CN')}`;
+      if (healthStatus) healthStatus.textContent = data.reminders.length ? data.reminders.join(' ') : `数据库连接正常 · ${new Date(data.checkedAt).toLocaleString('zh-CN')}`;
       const values: [string, string][] = [
         ['文章', `${data.posts.total} 篇，已发布 ${data.posts.published} 篇`],
         ['文章正文', `${(Number(data.posts.bodyBytes) / 1024).toFixed(1)} KB`],
+        ['历史版本', `${data.revisions.total} 个，${(data.revisions.bytes / 1024).toFixed(1)} KB`],
+        ['全文索引', data.search.bound ? `独立搜索库 · 待同步 ${data.search.queue.pending} 篇` : '未配置，使用基础搜索'],
         ['项目', `${data.projects.visible} 个公开 / ${data.projects.total} 个`],
         ['网摘', `${data.links.visible} 条公开 / ${data.links.total} 条`],
         ['图片存储', data.imageStorage || '未配置'],
@@ -247,7 +265,7 @@ import AdminLayout from '../../../layouts/AdminLayout.astro';
   .health-panel button { justify-self: start; }
   .github-panel { display: grid; gap: 12px; padding: 20px; justify-items: start; }
   .github-panel p { margin: 0; font-size: 0.88rem; }
-  .github-panel small { color: var(--text-muted); font-size: 0.74rem; }
+  .github-panel small { color: var(--text-muted); font-size: 0.75rem; }
   .panel-head { padding: 18px 20px; border-bottom: 1px solid var(--border); }
   .panel-head h2 { margin: 0; font-size: 1.3rem; }
   .avatar-panel { display: flex; align-items: center; gap: 18px; padding: 20px; }
@@ -255,7 +273,7 @@ import AdminLayout from '../../../layouts/AdminLayout.astro';
   .avatar-preview { object-fit: cover; border: 1px solid var(--border); }
   .avatar-placeholder { display: inline-grid; place-items: center; background: var(--surface-soft); color: var(--accent); font-size: 2rem; font-weight: 750; }
   .avatar-actions { display: grid; gap: 8px; }
-  .avatar-actions small { color: var(--text-muted); font-size: 0.74rem; }
+  .avatar-actions small { color: var(--text-muted); font-size: 0.75rem; }
   .profile-form { display: grid; gap: 16px; padding: 20px; }
   .field { display: grid; gap: 6px; }
   .field label { color: var(--text-soft); font-size: 0.82rem; font-weight: 750; }

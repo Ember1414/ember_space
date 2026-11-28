@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contentTypeFromKey, deleteImage, getImage, imageStorageAvailable, listImages, putImage } from './imageStore';
+import { contentTypeFromKey, deleteImage, getImage, imageStorageAvailable, listImages, listImagePage, putImage } from './imageStore';
 import type { KVNamespaceLike, R2BucketLike } from './db';
 
 class FakeR2 implements R2BucketLike {
@@ -26,11 +26,14 @@ class FakeR2 implements R2BucketLike {
     this.objects.delete(key);
   }
 
-  async list(options?: { limit?: number }) {
+  async list(options?: { limit?: number; cursor?: string }) {
+    const start = Number(options?.cursor ?? 0);
+    const limit = options?.limit ?? 200;
     const objects = [...this.objects.entries()]
-      .slice(0, options?.limit ?? 200)
+      .slice(start, start + limit)
       .map(([key, value]) => ({ key, uploaded: value.uploaded, size: value.bytes.length }));
-    return { objects, truncated: false };
+    const truncated = start + limit < this.objects.size;
+    return { objects, truncated, ...(truncated ? { cursor: String(start + limit) } : {}) };
   }
 }
 
@@ -50,13 +53,31 @@ class FakeKV implements KVNamespaceLike {
     this.entries.delete(key);
   }
 
-  async list(options?: { limit?: number }) {
-    const keys = [...this.entries.keys()].sort().slice(0, options?.limit ?? 200).map((name) => ({ name }));
-    return { keys, list_complete: true };
+  async list(options?: { limit?: number; cursor?: string }) {
+    const start = Number(options?.cursor ?? 0);
+    const limit = options?.limit ?? 200;
+    const keys = [...this.entries.keys()].sort().slice(start, start + limit).map((name) => ({ name }));
+    const list_complete = start + limit >= this.entries.size;
+    return { keys, list_complete, ...(!list_complete ? { cursor: String(start + limit) } : {}) };
   }
 }
 
 const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+
+it('paginates both image stores without gaps or duplicate objects', async () => {
+  for (const env of [{ IMAGES: new FakeR2() }, { IMAGES_KV: new FakeKV() }]) {
+    for (let index = 0; index < 53; index++) await putImage(env, `2026/11/${index}.png`, PNG_BYTES, 'png');
+    const entries = [];
+    let cursor: string | null = null;
+    do {
+      const page = await listImagePage(env, 24, cursor ?? undefined);
+      expect(page.images.length).toBeLessThanOrEqual(24);
+      entries.push(...page.images); cursor = page.cursor;
+    } while (cursor);
+    expect(entries).toHaveLength(53);
+    expect(new Set(entries.map((entry) => entry.key)).size).toBe(53);
+  }
+});
 
 describe('contentTypeFromKey', () => {
   it('按扩展名推导 content-type', () => {

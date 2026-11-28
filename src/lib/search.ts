@@ -1,5 +1,6 @@
 import { marked } from 'marked';
 import type { D1DatabaseLike } from './db';
+import { searchCandidateIds } from './search-index';
 
 export const SEARCH_QUERY_MIN_LENGTH = 2;
 export const SEARCH_QUERY_MAX_LENGTH = 100;
@@ -150,10 +151,19 @@ export function highlightSearchExcerpt(excerpt: string, query: string): string {
 export async function searchPublishedPosts(
   db: D1DatabaseLike,
   input: PublicPostSearchInput,
+  searchDb?: D1DatabaseLike,
 ): Promise<PublicPostSearchResult[]> {
   const escapedTerm = escapeLikeTerm(input.query);
   const pattern = `%${escapedTerm}%`;
   const prefixPattern = `${escapedTerm}%`;
+  let candidates: string[] | null = null;
+  if (searchDb && Array.from(input.query).length >= 3) {
+    try {
+      const indexed = await searchCandidateIds(searchDb, input.query);
+      // Broad queries use the original path to keep complete ranking.
+      if (indexed.length < 200) candidates = indexed;
+    } catch { /* Index initialization/outage must not interrupt public search. */ }
+  }
   const rows = await db.prepare(
     `WITH search(term, pattern, prefix_pattern, language) AS (VALUES (?, ?, ?, ?))
      SELECT p.slug, p.title,
@@ -168,7 +178,9 @@ export async function searchPublishedPosts(
        END AS excerptSource
      FROM posts p CROSS JOIN search
      WHERE p.status = 'published'
+       AND p.deleted_at IS NULL
        AND p.lang = search.language
+       ${candidates ? 'AND p.id IN (SELECT value FROM json_each(?) UNION SELECT post_id FROM search_index_queue)' : ''}
        AND (
          p.title LIKE search.pattern ESCAPE '\\'
          OR p.description LIKE search.pattern ESCAPE '\\'
@@ -185,7 +197,7 @@ export async function searchPublishedPosts(
      END, p.pub_date DESC, p.created_at DESC
      LIMIT ?`,
   )
-    .bind(input.query, pattern, prefixPattern, input.lang, input.limit)
+    .bind(input.query, pattern, prefixPattern, input.lang, ...(candidates ? [JSON.stringify(candidates)] : []), input.limit)
     .all<SearchPostRow>();
 
   const base = input.lang === 'zh' ? '' : '/en';

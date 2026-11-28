@@ -11,6 +11,7 @@ import PostCard from './PostCard.astro';
 import ProjectCard from './ProjectCard.astro';
 import RepoCard from './RepoCard.astro';
 import '../styles/pages/home.css';
+import { formatDate } from '../lib/date';
 
 interface Props {
   lang: Lang;
@@ -34,7 +35,7 @@ const repos = getCachedGitHubRepos()
   .filter(({ html_url }) => html_url.replace(/\/$/, '').toLowerCase() !== featuredRepoUrl)
   .slice(0, 4);
 
-const featuredDate = featuredPost?.data.pubDate.toISOString().slice(0, 10);
+const featuredDate = featuredPost ? formatDate(featuredPost.data.pubDate, lang) : undefined;
 const featuredMinutes = featuredPost
   ? Math.max(1, Math.round((featuredPost.body?.replace(/\s/g, '').length ?? 0) / 400))
   : 0;
@@ -101,7 +102,7 @@ const empty = isZh
                   <h3><a href={`${base}/posts/${featuredPost.id}/`}>{featuredPost.data.title}</a></h3>
                   <p>{featuredPost.data.description}</p>
                   <div class="feature-meta">
-                    <time datetime={featuredDate}>{featuredDate}</time>
+                    <time datetime={featuredPost.data.pubDate.toISOString()}>{featuredDate}</time>
                     <span>{tf(lang, 'home.featuredYear', featuredPost.data.pubDate.getFullYear())}</span>
                     <span>{tf(lang, 'post.min', featuredMinutes)}</span>
                   </div>

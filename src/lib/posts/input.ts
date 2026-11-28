@@ -21,6 +21,7 @@ export interface PostInput {
   series: string | null;
   translationKey: string | null;
   status: PostStatus;
+  publishAt?: string | null;
 }
 
 export type PostInputResult = { ok: true; value: PostInput } | { ok: false; error: string };

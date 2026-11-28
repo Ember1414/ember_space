@@ -11,7 +11,7 @@ interface Props {
 }
 
 const { repo, lang = 'zh' } = Astro.props;
-const updatedDate = formatRepositoryDate(repo.pushed_at);
+const updatedDate = formatRepositoryDate(repo.pushed_at, lang);
 ---
 
 <article class="card project-card repo-card" style={`--project-hue:${projectHue(repo.html_url)}`}>

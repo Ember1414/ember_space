@@ -9,6 +9,7 @@ import PostToc from '../components/PostToc.astro';
 import { t, tf, type Lang } from '../i18n/ui';
 import { buildPostToc } from '../lib/posts/toc';
 import '../styles/pages/post.css';
+import { formatDate } from '../lib/date';
 
 interface Props {
   lang: Lang;
@@ -18,7 +19,7 @@ interface Props {
 const { lang, post } = Astro.props;
 const base = lang === 'en' ? '/en' : '';
 const { Content, headings } = await render(post);
-const fmt = (date: Date) => date.toISOString().slice(0, 10);
+const fmt = (date: Date) => formatDate(date, lang);
 const readMinutes = Math.max(1, Math.round((post.body?.replace(/\s/g, '').length ?? 0) / 400));
 
 const toc = buildPostToc(headings);
