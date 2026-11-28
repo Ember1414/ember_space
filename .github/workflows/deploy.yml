@@ -3,9 +3,6 @@ name: Deploy
 on:
   push:
     branches: [main]
-  schedule:
-    # 每日 UTC 2:30（北京时间 10:30）：定时同步 GitHub 仓库列表
-    - cron: '30 2 * * *'
   workflow_dispatch:
 
 permissions:
@@ -34,6 +31,9 @@ jobs:
       - name: Check Cloudflare binding types
         run: npx wrangler types src/worker-configuration.d.ts --include-runtime=false --check
 
+      - name: Check maintenance Worker bindings
+        run: npx wrangler types workers/worker-configuration.d.ts --config workers/wrangler.jsonc --env-interface MaintenanceEnv --include-runtime=false --check
+
       - name: Check Astro and TypeScript
         run: npx astro check
 
@@ -48,6 +48,9 @@ jobs:
       - name: Test Pages and D1 workflows
         run: npm run test:pages
 
+      - name: Validate maintenance Worker bundle
+        run: npm run maintenance:check
+
       - name: Validate production D1 binding
         run: |
           if grep -Fq 'database_id = "00000000-0000-0000-0000-000000000000"' wrangler.toml; then
@@ -55,8 +58,35 @@ jobs:
             exit 1
           fi
 
+      - name: Save production recovery point
+        run: |
+          mkdir -p .recovery
+          npx wrangler d1 time-travel info ember-db --json > .recovery/recovery-point.json
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: dac9c6ecf368cfaf47811fb2d1a2fdad
+
+      - name: Preserve recovery point
+        uses: actions/upload-artifact@v4
+        with:
+          name: d1-recovery-point-${{ github.run_id }}
+          path: .recovery/recovery-point.json
+          retention-days: 7
+
+      - name: Apply production D1 migrations
+        run: npm run db:migrate:remote
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: dac9c6ecf368cfaf47811fb2d1a2fdad
+
       - name: Deploy to Cloudflare Pages
         run: npx wrangler pages deploy dist-pages --project-name=ember-space --branch=main --commit-dirty=true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: dac9c6ecf368cfaf47811fb2d1a2fdad
+
+      - name: Deploy maintenance Cron Worker
+        run: npm run maintenance:deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: dac9c6ecf368cfaf47811fb2d1a2fdad

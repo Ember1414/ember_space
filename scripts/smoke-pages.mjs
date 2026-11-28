@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { cp, copyFile, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { cp, copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { basename, join, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -182,7 +182,7 @@ async function request(baseUrl, pathname, options = {}) {
   if (!['GET', 'HEAD'].includes(method) && options.origin !== false) {
     headers.set('origin', options.origin ?? new URL(baseUrl).origin);
   }
-  let body;
+  let body = options.body;
   if (options.json !== undefined) {
     headers.set('content-type', 'application/json');
     body = JSON.stringify(options.json);
@@ -502,6 +502,57 @@ async function runSmoke(baseUrl, fixture) {
         method: 'PUT', cookie: owner.cookie, csrf: owner.csrf, json: { lang, ...original.data[lang] },
       });
     }
+  });
+
+  await check('GitHub snapshots update the catalog, details and homepage with owner-only sync controls', async () => {
+    const index = await request(baseUrl, '/projects/');
+    expectStatus(index, 200, 'project catalog using D1 snapshot');
+    assert.ok(index.text.includes(fixture.snapshotRepoName), 'D1 repository snapshot did not replace the bundled catalog.');
+    const detail = await request(baseUrl, '/projects/st7789-portable-driver/');
+    expectStatus(detail, 200, 'project detail using D1 snapshot');
+    assert.ok(detail.text.includes('777 stars'), 'Project detail has stale repository metadata.');
+    const home = await request(baseUrl, '/');
+    assert.ok(/class="project-stars"[\s\S]{0,1000}777/.test(home.text), 'Homepage and project catalog must use the same snapshot.');
+    expectStatus(await request(baseUrl, '/api/projects/sync', { cookie: editor.cookie }), 403, 'editor sync status');
+    expectStatus(await request(baseUrl, '/api/projects/sync', { method: 'POST', cookie: editor.cookie, csrf: editor.csrf }), 403, 'editor sync trigger');
+    expectStatus(await request(baseUrl, '/api/projects/sync', { method: 'POST', cookie: owner.cookie }), 403, 'sync CSRF guard');
+    const status = await request(baseUrl, '/api/projects/sync', { cookie: owner.cookie });
+    expectStatus(status, 200, 'owner sync status');
+    assert.ok(status.data.status.repositoriesSyncedAt, 'Sync status lost the snapshot time.');
+    expectStatus(await request(baseUrl, '/api/projects/sync', { method: 'POST', cookie: owner.cookie, csrf: owner.csrf }), 429, 'recent sync cooldown');
+    expectStatus(await request(baseUrl, '/api/health', { cookie: editor.cookie }), 403, 'editor runtime health');
+    const health = await request(baseUrl, '/api/health', { cookie: owner.cookie });
+    expectStatus(health, 200, 'owner runtime health');
+    assert.equal(health.data.imageStorage, 'KV');
+    assert.equal(health.data.ok, true);
+  });
+
+  await check('project cover uploads are owner-only and stored images remain readable', async () => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jU1sAAAAASUVORK5CYII=', 'base64');
+    const upload = () => {
+      const form = new FormData();
+      form.append('file', new File([png], 'cover.png', { type: 'image/png' }));
+      return form;
+    };
+    expectStatus(await request(baseUrl, '/api/projects/cover', { method: 'POST', cookie: editor.cookie, csrf: editor.csrf, body: upload() }), 403, 'editor cover upload');
+    const saved = await request(baseUrl, '/api/projects/cover', { method: 'POST', cookie: owner.cookie, csrf: owner.csrf, body: upload() });
+    expectStatus(saved, 201, 'owner cover upload');
+    const image = await request(baseUrl, saved.data.url);
+    expectStatus(image, 200, 'uploaded cover read');
+    assert.ok(image.response.headers.get('content-type').includes('image/png'));
+    const catalog = await request(baseUrl, '/api/projects', { cookie: owner.cookie });
+    const project = catalog.data.projects.find((item) => item.slug === 'st7789-portable-driver');
+    const attached = await request(baseUrl, `/api/projects/${project.id}`, { method: 'PATCH', cookie: owner.cookie, csrf: owner.csrf,
+      json: { expectedVersion: project.version, cover: saved.data.url, coverAlt: 'Smoke cover' } });
+    expectStatus(attached, 200, 'attach project cover');
+    expectStatus(await request(baseUrl, `/api/images/${saved.data.key}`, { method: 'DELETE', cookie: editor.cookie, csrf: editor.csrf }), 409, 'editor cannot delete a referenced project cover');
+    const restored = await request(baseUrl, `/api/projects/${project.id}`, { method: 'PATCH', cookie: owner.cookie, csrf: owner.csrf,
+      json: { expectedVersion: attached.data.project.version, cover: project.cover, coverAlt: project.coverAlt } });
+    expectStatus(restored, 200, 'restore project cover');
+    const invalid = new FormData();
+    invalid.append('file', new File(['<svg>not a supported upload</svg>'], 'fake.png', { type: 'image/png' }));
+    expectStatus(await request(baseUrl, '/api/projects/cover', { method: 'POST', cookie: owner.cookie, csrf: owner.csrf, body: invalid }), 415, 'invalid cover format');
+    expectStatus(await request(baseUrl, `/api/images/${saved.data.key}`, { method: 'DELETE', cookie: owner.cookie, csrf: owner.csrf }), 200, 'temporary cover cleanup');
   });
 
   await check('editor cannot use owner-only member or invitation APIs', async () => {
@@ -950,6 +1001,7 @@ async function main() {
     editorPassword: `Editor-${randomSecret(18)}!1a`,
     projectSlug: `smoke-project-${runId}`,
     projectName: `Smoke Project ${runId}`,
+    snapshotRepoName: `snapshot-${runId}`,
     linkTitle: `Smoke Link ${runId}`,
     editorPostSlug: `smoke-${runId}-editor-post`,
     editorPostTitle: `Smoke published post ${runId}`,
@@ -995,6 +1047,19 @@ async function main() {
       stateDirectory,
     ], 'Local D1 migrations', { cwd: temporaryDirectory });
     databaseReady = true;
+
+    const snapshotTime = new Date().toISOString();
+    const repositories = JSON.parse(await readFile(join(projectRoot, 'src/data/github-repos.json'), 'utf8'));
+    const primaryRepo = repositories.find((repo) => repo.name === 'ST7789-Portable-Driver');
+    primaryRepo.stargazers_count = 777;
+    repositories.push({ name: fixture.snapshotRepoName, description: 'Runtime snapshot smoke fixture', language: 'TypeScript',
+      stargazers_count: 0, html_url: `https://github.com/Ember1414/${fixture.snapshotRepoName}`, homepage: null, fork: false, pushed_at: snapshotTime });
+    const snapshotSql = `INSERT INTO external_snapshots (source, payload, updated_at) VALUES
+      ('github:repositories', ${sqlString(JSON.stringify({ repositories, pages: [] }))}, ${sqlString(snapshotTime)});
+      INSERT INTO maintenance_jobs (name, last_attempt_at, last_success_at) VALUES ('github-sync', ${sqlString(snapshotTime)}, ${sqlString(snapshotTime)});`;
+    const snapshotFile = join(temporaryDirectory, 'snapshot.sql');
+    await writeFile(snapshotFile, snapshotSql, { encoding: 'utf8', mode: 0o600 });
+    await runWrangler(['d1', 'execute', 'ember-db', '--local', '--persist-to', stateDirectory, '--file', snapshotFile], 'Snapshot fixture', { cwd: temporaryDirectory });
 
     const port = await availablePort(requestedPort);
     let inspectorPort = await availablePort();

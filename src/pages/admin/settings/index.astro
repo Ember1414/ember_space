@@ -35,6 +35,10 @@ import AdminLayout from '../../../layouts/AdminLayout.astro';
           <small>绑定后可以在登录页使用 GitHub 一键登录。一个 GitHub 账号只能绑定一个成员。</small>
         </div>
       </section>
+      <section class="card settings-panel settings-panel--wide" data-health-panel hidden aria-labelledby="health-title">
+        <div class="panel-head"><h2 id="health-title">站点运行状态</h2></div>
+        <div class="health-panel"><p data-health-status role="status" aria-live="polite"></p><dl data-health-values></dl><small>正文大小仅统计文章内容，不含数据库索引和图片；实际用量以 Cloudflare 控制台为准。</small><button type="button" class="button button--secondary" data-health-refresh>刷新状态</button></div>
+      </section>
     </div>
   </div>
 </AdminLayout>
@@ -184,6 +188,44 @@ import AdminLayout from '../../../layouts/AdminLayout.astro';
 
     load();
   }
+
+  const healthPanel = document.querySelector<HTMLElement>('[data-health-panel]');
+  const healthStatus = document.querySelector<HTMLElement>('[data-health-status]');
+  const healthValues = document.querySelector<HTMLElement>('[data-health-values]');
+  const healthButton = document.querySelector<HTMLButtonElement>('[data-health-refresh]');
+  async function refreshHealth() {
+    if (healthButton) healthButton.disabled = true;
+    try {
+      const response = await fetch('/api/health', { credentials: 'include' });
+      if (response.status === 401 || response.status === 403) return;
+      if (healthPanel) healthPanel.hidden = false;
+      if (!response.ok) throw new Error('状态读取失败，请检查数据库连接与迁移。');
+      const data = await response.json() as {
+        checkedAt: string; posts: { total: number; published: number; bodyBytes: number };
+        projects: { total: number; visible: number }; links: { total: number; visible: number };
+        imageStorage: string | null; github: { lastError: string | null; lastSuccessAt: string | null };
+      };
+      if (healthStatus) healthStatus.textContent = `数据库连接正常 · ${new Date(data.checkedAt).toLocaleString('zh-CN')}`;
+      const values: [string, string][] = [
+        ['文章', `${data.posts.total} 篇，已发布 ${data.posts.published} 篇`],
+        ['文章正文', `${(Number(data.posts.bodyBytes) / 1024).toFixed(1)} KB`],
+        ['项目', `${data.projects.visible} 个公开 / ${data.projects.total} 个`],
+        ['网摘', `${data.links.visible} 条公开 / ${data.links.total} 条`],
+        ['图片存储', data.imageStorage || '未配置'],
+        ['GitHub 同步', data.github.lastError || (data.github.lastSuccessAt ? new Date(data.github.lastSuccessAt).toLocaleString('zh-CN') : '尚未同步')],
+      ];
+      healthValues?.replaceChildren();
+      for (const [label, value] of values) {
+        const term = document.createElement('dt'); term.textContent = label;
+        const description = document.createElement('dd'); description.textContent = value;
+        healthValues?.appendChild(term);
+        healthValues?.appendChild(description);
+      }
+    } catch (error) { if (healthStatus) healthStatus.textContent = error instanceof Error ? error.message : '状态读取失败。'; }
+    finally { if (healthButton) healthButton.disabled = false; }
+  }
+  healthButton?.addEventListener('click', () => { void refreshHealth(); });
+  void refreshHealth();
 </script>
 
 <style>
@@ -196,6 +238,13 @@ import AdminLayout from '../../../layouts/AdminLayout.astro';
   .settings-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 16px; }
   .settings-panel { overflow: hidden; }
   .settings-panel--wide { grid-column: 1 / -1; }
+  .health-panel { display: grid; gap: 16px; padding: 20px; }
+  .health-panel p { margin: 0; }
+  .health-panel small { color: var(--text-muted); font-size: 0.8rem; }
+  .health-panel dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 24px; margin: 0; }
+  .health-panel dl :global(dd) { margin: 0; overflow-wrap: anywhere; }
+  .health-panel dl :global(dt) { color: var(--text-muted); }
+  .health-panel button { justify-self: start; }
   .github-panel { display: grid; gap: 12px; padding: 20px; justify-items: start; }
   .github-panel p { margin: 0; font-size: 0.88rem; }
   .github-panel small { color: var(--text-muted); font-size: 0.74rem; }

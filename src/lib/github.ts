@@ -1,6 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { SITE } from '../consts';
 import cachedRepositories from '../data/github-repos.json';
 
 export { repositoryUrlKey } from './repoUrl';
@@ -14,9 +11,11 @@ export interface Repo {
   homepage: string | null;
   fork: boolean;
   pushed_at: string;
+  forks_count?: number;
+  archived?: boolean;
+  topics?: string[];
+  latest_release?: { tag: string; url: string; publishedAt: string | null } | null;
 }
-
-const CACHE = path.resolve('src/data/github-repos.json');
 
 export function formatRepositoryDate(value: string | null | undefined): string | null {
   if (!value) return null;
@@ -35,62 +34,6 @@ export function sortRepositoriesByPushDate(repositories: readonly Repo[]): Repo[
       ? difference
       : left.name.localeCompare(right.name, 'en');
   });
-}
-
-function readCache(): Repo[] {
-  try {
-    return sortRepositoriesByPushDate(JSON.parse(fs.readFileSync(CACHE, 'utf-8')) as Repo[]);
-  } catch {
-    return [];
-  }
-}
-
-/**
- * 构建时拉取 GitHub 公开仓库（不含 fork）。
- * 在线拉取成功会同步更新缓存文件；失败（如本地网络无法访问 GitHub）时回退到缓存。
- * 想刷新列表：在能访问 GitHub API 的网络下重新构建，或直接编辑 src/data/github-repos.json。
- */
-let repositoryRequest: Promise<Repo[]> | undefined;
-
-async function loadGitHubRepos(): Promise<Repo[]> {
-  const username = SITE.social.github.split('/').pop() ?? '';
-  if (!username) return readCache();
-  try {
-    const res = await fetch(
-      `https://api.github.com/users/${username}/repos?sort=updated&per_page=30`,
-      {
-        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'ember-blog-build' },
-        signal: AbortSignal.timeout(5000),
-      }
-    );
-    if (!res.ok) throw new Error(`GitHub API ${res.status}`);
-    const repos = (await res.json()) as Repo[];
-    const filtered = repos
-      .filter((r) => !r.fork)
-      .map((r) => ({
-        name: r.name,
-        description: r.description,
-        language: r.language,
-        stargazers_count: r.stargazers_count,
-        html_url: r.html_url,
-        homepage: r.homepage,
-        fork: r.fork,
-        pushed_at: r.pushed_at,
-      }));
-    try {
-      fs.writeFileSync(CACHE, JSON.stringify(filtered, null, 2));
-    } catch {
-      /* 缓存写入失败不影响构建 */
-    }
-    return sortRepositoriesByPushDate(filtered);
-  } catch {
-    return readCache();
-  }
-}
-
-export function getGitHubRepos(): Promise<Repo[]> {
-  repositoryRequest ??= loadGitHubRepos();
-  return repositoryRequest;
 }
 
 /** 运行时回退：Cloudflare Worker 请求不能依赖构建期的 node:fs 缓存读取。 */

@@ -1,0 +1,52 @@
+name: Encrypted D1 backup
+
+on:
+  schedule:
+    - cron: '43 3 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ember-d1-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Export and encrypt the database
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: dac9c6ecf368cfaf47811fb2d1a2fdad
+          D1_BACKUP_PASSPHRASE: ${{ secrets.D1_BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [ -z "$D1_BACKUP_PASSPHRASE" ]; then
+            echo '::error::Set the D1_BACKUP_PASSPHRASE repository secret before enabling backups.'
+            exit 1
+          fi
+          umask 077
+          mkdir -p "$RUNNER_TEMP/ember-backup"
+          trap 'rm -f "$RUNNER_TEMP/ember-backup/database.sql"' EXIT
+          npx wrangler d1 export ember-db --remote --output "$RUNNER_TEMP/ember-backup/database.sql"
+          node scripts/backup-crypto.mjs encrypt \
+            "$RUNNER_TEMP/ember-backup/database.sql" "$RUNNER_TEMP/ember-backup/database.sql.enc"
+          cd "$RUNNER_TEMP/ember-backup"
+          sha256sum database.sql.enc > database.sql.enc.sha256
+      - name: Store encrypted backup
+        uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-d1-backup-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/ember-backup/database.sql.enc
+            ${{ runner.temp }}/ember-backup/database.sql.enc.sha256
+          retention-days: 28

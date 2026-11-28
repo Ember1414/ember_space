@@ -3,8 +3,8 @@ import { getCollection } from 'astro:content';
 import { ExternalLink, Github } from 'lucide-astro';
 import { SITE } from '../consts';
 import { t, type Lang } from '../i18n/ui';
-import { getCachedGitHubRepos, repositoryUrlKey, type Repo } from '../lib/github';
-import { getCachedContributions } from '../lib/contributions';
+import { repositoryUrlKey, type Repo } from '../lib/github';
+import { getGitHubCatalog } from '../lib/github-sync';
 import { getAllProjects, projectFromCollection, type ProjectRecord } from '../lib/projects';
 import { allowsStaticPostFallback, runtimeEnv } from '../lib/db';
 import { getProjectPageSettings } from '../lib/project-settings';
@@ -28,7 +28,8 @@ catch { unavailable = true; }
 if (unavailable) { Astro.response.status = 503; Astro.response.headers.set('Cache-Control', 'no-store'); }
 const projects = allProjects.filter((project) => project.visible);
 const settings = await getProjectPageSettings(db, lang).catch(() => ({ title: t(lang, 'projects.title'), intro: t(lang, 'projects.subtitle') }));
-const repos = getCachedGitHubRepos();
+const catalog = await getGitHubCatalog(db);
+const repos = catalog.repositories;
 const query = Astro.url.searchParams.get('q')?.trim().slice(0, 100).toLocaleLowerCase() ?? '';
 const language = Astro.url.searchParams.get('language') ?? '';
 const status = Astro.url.searchParams.get('status') ?? '';
@@ -79,7 +80,8 @@ const labels = isZh
       less: 'Less',
       more: 'More',
     };
-const contributions = getCachedContributions();
+const contributions = catalog.contributions;
+const snapshotStale = !catalog.repositoriesSyncedAt || Date.now() - Date.parse(catalog.repositoriesSyncedAt) > 48 * 60 * 60_000;
 ---
 
 <BaseLayout
@@ -96,6 +98,10 @@ const contributions = getCachedContributions();
         <h1 class="page-title">{settings.title}</h1>
         <p class="page-sub">{settings.intro}</p>
       </header>
+
+      <p class="snapshot-status">{catalog.repositoriesSyncedAt
+        ? <>{isZh ? 'GitHub 数据同步于 ' : 'GitHub data synced '}<time datetime={catalog.repositoriesSyncedAt}>{new Intl.DateTimeFormat(isZh ? 'zh-CN' : 'en', { dateStyle: 'medium', timeZone: 'Asia/Shanghai' }).format(new Date(catalog.repositoriesSyncedAt))}</time>{snapshotStale && (isZh ? ' · 正在展示保留的快照' : ' · Showing the retained snapshot')}</>
+        : (isZh ? 'GitHub 数据使用初始快照' : 'GitHub data uses the initial snapshot')}</p>
 
       <form class="project-filters" method="get" action={`${base}/projects/`} role="search" aria-label={isZh ? '筛选项目' : 'Filter projects'}>
         <label class="project-query"><span>{isZh ? '搜索' : 'Search'}</span><input type="search" name="q" maxlength="100" value={query} placeholder={isZh ? '名称、简介、技术栈…' : 'Name, description, stack…'} /></label>
@@ -118,7 +124,7 @@ const contributions = getCachedContributions();
             </a>
           </header>
           <a class="contributions-frame" href={SITE.social.github} target="_blank" rel="noopener" aria-label={labels.contributionsAlt}>
-            <div class="contrib-graph" role="img" aria-label={labels.contributionsAlt}>
+            <div class="contrib-graph" role="img" aria-label={`${labels.contributionsAlt}: ${contributions.firstDate} – ${contributions.lastDate}, ${contributions.total} ${labels.totalSuffix}`}>
               {contributions.weeks.map((week, weekIndex) => (
                 <span class="contrib-week">
                   {week.map((day, dayIndex) => day
@@ -187,6 +193,7 @@ const contributions = getCachedContributions();
 
 <style>
   .projects-page { width: 100%; }
+  .snapshot-status { margin: 20px 0 0; color: var(--text-muted); font-size: 0.8rem; }
   .project-filters { display: flex; flex-wrap: wrap; gap: 14px; align-items: end; padding: 20px; margin-top: 32px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
   .project-filters label { display: grid; gap: 7px; font-size: 0.8rem; color: var(--text-muted); }
   .project-filters input[type='search'], .project-filters select { width: 100%; min-height: 44px; padding: 10px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--text); font: inherit; }

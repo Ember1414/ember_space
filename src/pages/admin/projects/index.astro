@@ -17,6 +17,11 @@ export const prerender = false;
 
     <p class="admin-message" data-project-message role="status" aria-live="polite">正在验证所有者权限…</p>
 
+    <section class="card sync-panel" data-sync-panel hidden aria-labelledby="sync-heading">
+      <div><h2 id="sync-heading">GitHub 展示数据</h2><p data-sync-status role="status" aria-live="polite">正在读取同步状态…</p></div>
+      <button class="button button--secondary" type="button" data-sync>同步 GitHub 数据</button>
+    </section>
+
     <details class="card project-page-settings" data-page-settings hidden>
       <summary>项目页标题与介绍</summary>
       <form data-page-settings-form class="field-grid">
@@ -48,6 +53,7 @@ export const prerender = false;
           <label class="field field--wide"><span>项目详情（Markdown）</span><textarea data-field="body" rows="8" required></textarea></label>
           <label class="field"><span>封面地址</span><input data-field="cover" maxlength="2048" placeholder="/images/... 或 https://..." /></label>
           <label class="field"><span>封面替代文本</span><input data-field="coverAlt" maxlength="300" /></label>
+          <label class="field field--wide"><span>上传封面</span><input type="file" accept="image/png,image/jpeg,image/webp,image/avif" data-cover-file /><small data-cover-status role="status" aria-live="polite">PNG、JPEG 会自动压缩，上传后保存项目即可使用。</small></label>
           <label class="field"><span>GitHub 仓库</span><input data-field="repoUrl" type="url" maxlength="2048" placeholder="https://github.com/..." /></label>
           <label class="field"><span>在线演示</span><input data-field="demoUrl" type="url" maxlength="2048" placeholder="https://..." /></label>
           <label class="field"><span>项目文档</span><input data-field="docsUrl" type="url" maxlength="2048" placeholder="https://..." /></label>
@@ -219,8 +225,85 @@ export const prerender = false;
   })();
 </script>
 
+<script>
+  import { compressUploadImage } from '../../../lib/admin/image-compression';
+
+  const panel = document.querySelector<HTMLElement>('[data-sync-panel]');
+  const statusText = document.querySelector<HTMLElement>('[data-sync-status]');
+  const syncButton = document.querySelector<HTMLButtonElement>('[data-sync]');
+
+  interface SyncStatus { lastSuccessAt: string | null; lastError: string | null; repositoryCount: number; }
+  function showSyncStatus(status: SyncStatus) {
+    if (!statusText) return;
+    const date = status.lastSuccessAt ? new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(status.lastSuccessAt)) : '尚未成功同步';
+    statusText.textContent = `${date} · ${status.repositoryCount ?? 0} 个公开仓库${status.lastError ? ` · ${status.lastError}` : ''}`;
+  }
+
+  async function csrf(): Promise<string> {
+    const response = await fetch('/api/auth/me', { credentials: 'include' });
+    if (!response.ok) throw new Error('登录已失效，请刷新页面后重新登录。');
+    const data = await response.json() as { csrfToken?: string };
+    if (!data.csrfToken) throw new Error('登录状态无效，请刷新后重试。');
+    return data.csrfToken;
+  }
+
+  void (async () => {
+    try {
+      const response = await fetch('/api/projects/sync', { credentials: 'include' });
+      if (!response.ok) return;
+      const data = await response.json() as { status?: SyncStatus };
+      if (!data.status) return;
+      showSyncStatus(data.status);
+      if (panel) panel.hidden = false;
+    } catch { /* Existing project form reports database connectivity failures. */ }
+  })();
+
+  syncButton?.addEventListener('click', async () => {
+    syncButton.disabled = true;
+    if (statusText) statusText.textContent = '正在同步仓库与贡献记录…';
+    try {
+      const response = await fetch('/api/projects/sync', { method: 'POST', credentials: 'include', headers: { 'x-csrf-token': await csrf() } });
+      const data = await response.json() as { status?: SyncStatus; error?: string };
+      if (!response.ok || !data.status) throw new Error(data.error || '同步失败，请稍后重试。');
+      showSyncStatus(data.status);
+    } catch (error) { if (statusText) statusText.textContent = error instanceof Error ? error.message : '同步失败。'; }
+    finally { syncButton.disabled = false; }
+  });
+
+  const coverInput = document.querySelector<HTMLInputElement>('[data-cover-file]');
+  const coverStatus = document.querySelector<HTMLElement>('[data-cover-status]');
+  coverInput?.addEventListener('change', async () => {
+    const original = coverInput.files?.[0];
+    if (!original) return;
+    const projectId = document.querySelector<HTMLInputElement>('[data-field="id"]')?.value;
+    coverInput.disabled = true;
+    const saveButton = document.querySelector<HTMLButtonElement>('[data-save]');
+    if (saveButton) saveButton.disabled = true;
+    if (coverStatus) coverStatus.textContent = '正在压缩并上传封面…';
+    try {
+      const file = await compressUploadImage(original);
+      const data = new FormData();
+      data.append('file', file);
+      const response = await fetch('/api/projects/cover', { method: 'POST', credentials: 'include', headers: { 'x-csrf-token': await csrf() }, body: data });
+      const result = await response.json() as { url?: string; error?: string };
+      if (!response.ok || !result.url) throw new Error(result.error || '上传失败。');
+      if (document.querySelector<HTMLInputElement>('[data-field="id"]')?.value !== projectId) throw new Error('已切换项目，请为当前项目重新选择封面。');
+      const cover = document.querySelector<HTMLInputElement>('[data-field="cover"]');
+      const alt = document.querySelector<HTMLInputElement>('[data-field="coverAlt"]');
+      if (cover) cover.value = result.url;
+      if (alt && !alt.value) alt.value = original.name.replace(/\.[^.]+$/, '').slice(0, 300);
+      if (coverStatus) coverStatus.textContent = `上传完成（${Math.ceil(file.size / 1024)} KB），保存项目后生效。`;
+    } catch (error) { if (coverStatus) coverStatus.textContent = error instanceof Error ? error.message : '封面上传失败。'; }
+    finally { coverInput.disabled = false; coverInput.value = ''; if (saveButton) saveButton.disabled = false; }
+  });
+</script>
+
 <style>
   .projects-admin { display: grid; gap: 24px; }
+  .sync-panel { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 20px; padding: 24px; }
+  .sync-panel h2 { margin: 0 0 8px; font-size: 1.2rem; }
+  .sync-panel p { margin: 0; max-width: 70ch; color: var(--text-muted); font-size: 0.85rem; overflow-wrap: anywhere; }
+  .field small { color: var(--text-muted); font-size: 0.8rem; }
   .project-page-settings { padding: 24px; }
   .project-page-settings summary { cursor: pointer; min-height: 44px; font-weight: 700; }
   .project-page-settings form { margin-top: 16px; }

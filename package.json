@@ -17,6 +17,8 @@
     "content:import": "node scripts/import-content.mjs",
     "content:import:remote": "node scripts/import-content.mjs --remote",
     "test:pages": "node scripts/smoke-pages.mjs",
+    "maintenance:check": "wrangler deploy --config workers/wrangler.jsonc --dry-run",
+    "maintenance:deploy": "wrangler deploy --config workers/wrangler.jsonc",
     "test": "vitest run"
   },
   "dependencies": {

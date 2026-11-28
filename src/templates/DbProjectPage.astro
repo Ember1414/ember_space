@@ -1,7 +1,9 @@
 ---
 import { ArrowLeft, ArrowUpRight, Github } from 'lucide-astro';
 import { t, type Lang } from '../i18n/ui';
-import { formatRepositoryDate, getCachedGitHubRepos, repositoryUrlKey } from '../lib/github';
+import { formatRepositoryDate, repositoryUrlKey } from '../lib/github';
+import { getGitHubCatalog } from '../lib/github-sync';
+import { runtimeEnv } from '../lib/db';
 import { safeMarkdownHtml } from '../lib/posts/render';
 import type { ProjectRecord } from '../lib/projects';
 
@@ -16,7 +18,7 @@ const repositoryKey = repositoryUrlKey(project.repoUrl);
 let repository;
 try {
   repository = repositoryKey
-    ? getCachedGitHubRepos().find((repo) => repositoryUrlKey(repo.html_url) === repositoryKey)
+    ? (await getGitHubCatalog(runtimeEnv(Astro.locals).DB)).repositories.find((repo) => repositoryUrlKey(repo.html_url) === repositoryKey)
     : undefined;
 } catch (error) {
   console.error(JSON.stringify({ event: 'project_repo_snapshot_read_failed', projectId: project.id, error: error instanceof Error ? error.message : String(error) }));
@@ -54,6 +56,8 @@ try {
           <div><dt>{lang === 'zh' ? '状态' : 'Status'}</dt><dd>{project.status || project.year}</dd></div>
           {project.role && <div><dt>{t(lang, 'projects.role')}</dt><dd>{project.role}</dd></div>}
           {project.projectType && <div><dt>{lang === 'zh' ? '类型' : 'Type'}</dt><dd>{project.projectType}</dd></div>}
+          {repository && <div><dt>GitHub</dt><dd>{repository.stargazers_count} stars · {repository.forks_count ?? 0} forks{repository.language && ` · ${repository.language}`}</dd></div>}
+          {repository?.latest_release && <div><dt>{lang === 'zh' ? '最新版本' : 'Latest release'}</dt><dd><a href={repository.latest_release.url} target="_blank" rel="noopener noreferrer">{repository.latest_release.tag}</a></dd></div>}
         </dl>
         {project.highlights.length > 0 && <section aria-labelledby={`project-highlights-${project.id}`}><h2 id={`project-highlights-${project.id}`}>{t(lang, 'projects.highlights')}</h2><ul>{project.highlights.map((highlight) => <li>{highlight}</li>)}</ul></section>}
         {(project.demoUrl || project.repoUrl || project.docsUrl) && <nav class="project-actions" aria-label={project.name}>

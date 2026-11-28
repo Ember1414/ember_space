@@ -6,6 +6,8 @@ dist-pages/
 
 # local Cloudflare/Miniflare state
 .wrangler/
+.recovery/
+.backups/
 
 # dependencies
 node_modules/

@@ -152,6 +152,7 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
 <script>
   import { EditorLifecycle } from '../lib/admin/editor-lifecycle';
   import { safeMarkdownHtml } from '../lib/posts/render';
+  import { compressUploadImage } from '../lib/admin/image-compression';
 
   const form = document.querySelector<HTMLFormElement>('[data-editor-form]')!;
 
@@ -522,6 +523,7 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
 
   // 图片上传：粘贴、拖拽与按钮三个通道共用同一逻辑。
   let uploadSeq = 0;
+  let imageUploadQueue: Promise<void> = Promise.resolve();
 
   function replaceMarker(marker: string, replacement: string) {
     if (!contentInput) return;
@@ -533,14 +535,13 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
 
   async function uploadImage(file: File) {
     if (!contentInput) return;
-    if (file.size > 5 * 1024 * 1024) { setMessage('图片不能超过 5MB。', 'error'); return; }
     const marker = `![上传中…](uploading-${++uploadSeq})`;
     insertBlock(marker);
     setMessage('正在上传图片…');
     try {
       const token = await getCsrf();
       const body = new FormData();
-      body.append('file', file);
+      body.append('file', await compressUploadImage(file));
       const response = await fetch('/api/images', {
         method: 'POST',
         credentials: 'include',
@@ -560,7 +561,9 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
   }
 
   function uploadFiles(files: Iterable<File>) {
-    Array.from(files).filter((file) => file.type.startsWith('image/')).forEach((file) => { void uploadImage(file); });
+    for (const file of Array.from(files).filter((file) => file.type.startsWith('image/'))) {
+      imageUploadQueue = imageUploadQueue.then(() => uploadImage(file)).catch(() => { setMessage('图片上传失败，请重试。', 'error'); });
+    }
   }
 
   const fileInput = form.querySelector<HTMLInputElement>('[data-md-file]');

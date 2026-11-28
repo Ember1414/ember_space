@@ -3,6 +3,7 @@ import { authorizeWrite, errorResponse, json } from '../../../lib/auth/http';
 import { canUploadImages } from '../../../lib/auth/policy';
 import { isValidImageKey } from '../../../lib/images';
 import { deleteImage, imageStorageAvailable } from '../../../lib/imageStore';
+import { isImageReferenced } from '../../../lib/image-references';
 
 export const prerender = false;
 
@@ -18,6 +19,7 @@ export async function DELETE(context: APIContext): Promise<Response> {
   if (!isValidImageKey(key)) return errorResponse(400, '图片地址无效。');
 
   try {
+    if (await isImageReferenced(auth.db, key)) return errorResponse(409, '图片仍被文章、项目或用户资料引用，请先移除引用。');
     await deleteImage(auth.env, key);
   } catch {
     return errorResponse(500, '删除失败，请稍后重试。');
