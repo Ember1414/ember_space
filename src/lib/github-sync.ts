@@ -106,7 +106,7 @@ export function githubSyncFetcher(credentials: { GITHUB_CLIENT_ID?: string; GITH
         headers.set('Authorization', `Basic ${btoa(`${credentials.GITHUB_CLIENT_ID}:${credentials.GITHUB_CLIENT_SECRET}`)}`);
       }
     }
-    return fetcher(input, { ...init, method, headers, redirect: 'error' });
+    return fetcher(input, { ...init, method, headers, redirect: 'manual' });
   };
 }
 

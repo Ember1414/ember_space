@@ -38,7 +38,7 @@ describe('read-only GitHub synchronization', () => {
     const githubRequest = fetcher.mock.calls[0][1]!;
     expect(new Headers(githubRequest.headers).get('Authorization')).toBe(`Basic ${btoa('test-app:test-secret')}`);
     expect(new Headers(githubRequest.headers).get('If-None-Match')).toBe('cached');
-    expect(githubRequest.redirect).toBe('error');
+    expect(githubRequest.redirect).toBe('manual');
     await authenticated('https://github-contributions-api.jogruber.de/v4/Ember1414', { headers: { Authorization:'must-not-forward' } });
     expect(new Headers(fetcher.mock.calls[1][1]!.headers).has('Authorization')).toBe(false);
     await expect(authenticated('https://api.github.com/repos/Ember1414/ember_space', {method:'PATCH'})).rejects.toThrow('仅允许读取');

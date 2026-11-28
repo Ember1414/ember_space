@@ -18,7 +18,7 @@ export default {
     }
     if (!env.GITHUB_SYNC_SECRET) throw new Error('GITHUB_SYNC_SECRET is not configured.');
     const response = await fetch(new URL('/api/internal/github-sync', SITE.url), {
-      method: 'POST', headers: { 'x-ember-sync-token': env.GITHUB_SYNC_SECRET }, redirect: 'error', signal: AbortSignal.timeout(45000),
+      method: 'POST', headers: { 'x-ember-sync-token': env.GITHUB_SYNC_SECRET }, redirect: 'manual', signal: AbortSignal.timeout(45000),
     });
     await response.body?.cancel();
     if (response.status === 429) { console.log(JSON.stringify({ event: 'github_sync_skipped', reason: 'recent_or_running' })); return; }
