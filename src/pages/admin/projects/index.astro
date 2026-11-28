@@ -1,0 +1,212 @@
+---
+import AdminLayout from '../../../layouts/AdminLayout.astro';
+
+export const prerender = false;
+---
+
+<AdminLayout title="项目管理">
+  <div class="projects-admin" data-project-admin>
+    <header class="admin-page-head">
+      <div>
+        <p class="eyebrow">PROJECTS / CURATION</p>
+        <h1 class="page-title">项目管理</h1>
+        <p class="admin-sub">管理项目介绍、精选状态、显示顺序和公开入口。GitHub 数据只作为同步的展示信息。</p>
+      </div>
+      <button class="button button--primary" type="button" data-new-project>新建项目</button>
+    </header>
+
+    <p class="admin-message" data-project-message role="status" aria-live="polite">正在验证所有者权限…</p>
+
+    <section class="card project-form-card" data-project-form-card hidden aria-labelledby="project-form-title">
+      <div class="form-head">
+        <h2 id="project-form-title" data-form-title>新建项目</h2>
+        <button class="button button--secondary" type="button" data-cancel hidden>取消编辑</button>
+      </div>
+      <form data-project-form novalidate>
+        <input type="hidden" data-field="id" />
+        <input type="hidden" data-field="version" />
+        <div class="field-grid">
+          <label class="field"><span>名称</span><input data-field="name" maxlength="120" required /></label>
+          <label class="field"><span>项目标识</span><input data-field="slug" maxlength="100" placeholder="例如：ember-space" /></label>
+          <label class="field"><span>语言</span><select data-field="lang"><option value="zh">中文</option><option value="en">English</option></select></label>
+          <label class="field"><span>年份</span><input data-field="year" type="number" min="1970" max="2200" value="2026" required /></label>
+          <label class="field"><span>项目类型</span><input data-field="projectType" maxlength="60" placeholder="Web / Embedded / Tool" /></label>
+          <label class="field"><span>状态</span><input data-field="status" maxlength="60" placeholder="持续维护" /></label>
+          <label class="field field--wide"><span>一句话简介</span><input data-field="summary" maxlength="500" required /></label>
+          <label class="field"><span>我的角色</span><input data-field="role" maxlength="120" /></label>
+          <label class="field"><span>排序</span><input data-field="sortOrder" type="number" min="0" max="100000" value="99" /></label>
+          <label class="field field--wide"><span>项目详情（Markdown）</span><textarea data-field="body" rows="8" required></textarea></label>
+          <label class="field"><span>封面地址</span><input data-field="cover" maxlength="2048" placeholder="/images/... 或 https://..." /></label>
+          <label class="field"><span>封面替代文本</span><input data-field="coverAlt" maxlength="300" /></label>
+          <label class="field"><span>GitHub 仓库</span><input data-field="repoUrl" type="url" maxlength="2048" placeholder="https://github.com/..." /></label>
+          <label class="field"><span>在线演示</span><input data-field="demoUrl" type="url" maxlength="2048" placeholder="https://..." /></label>
+          <label class="field"><span>项目文档</span><input data-field="docsUrl" type="url" maxlength="2048" placeholder="https://..." /></label>
+          <label class="field field--wide"><span>标签（逗号或换行分隔）</span><input data-field="tags" maxlength="600" placeholder="Astro, Cloudflare, TypeScript" /></label>
+          <label class="field field--wide"><span>项目亮点（每行一项）</span><textarea data-field="highlights" rows="4" maxlength="2500"></textarea></label>
+        </div>
+        <div class="check-row">
+          <label class="check-label"><input data-field="featured" type="checkbox" /> <span>设为精选项目</span></label>
+          <label class="check-label"><input data-field="visible" type="checkbox" checked /> <span>在网站显示</span></label>
+        </div>
+        <button class="button button--primary" type="submit" data-save>保存项目</button>
+      </form>
+    </section>
+
+    <section class="project-list" data-project-list aria-label="项目列表"></section>
+  </div>
+</AdminLayout>
+
+<script is:inline>
+  (function () {
+    var root = document.querySelector('[data-project-admin]');
+    if (!root) return;
+    var formCard = root.querySelector('[data-project-form-card]');
+    var form = root.querySelector('[data-project-form]');
+    var list = root.querySelector('[data-project-list]');
+    var message = root.querySelector('[data-project-message]');
+    var formTitle = root.querySelector('[data-form-title]');
+    var saveButton = root.querySelector('[data-save]');
+    var cancelButton = root.querySelector('[data-cancel]');
+    var newButton = root.querySelector('[data-new-project]');
+    if (!formCard || !form || !list || !message || !saveButton || !cancelButton || !newButton) return;
+
+    var csrfToken = '';
+    var projects = [];
+    var fields = {};
+    root.querySelectorAll('[data-field]').forEach(function (field) { fields[field.dataset.field] = field; });
+
+    function setMessage(text, kind) {
+      message.textContent = text || '';
+      message.dataset.kind = kind || '';
+    }
+
+    function value(name) { return fields[name] ? fields[name].value : ''; }
+    function setValue(name, next) { if (fields[name]) fields[name].value = next == null ? '' : String(next); }
+    function setChecked(name, next) { if (fields[name]) fields[name].checked = Boolean(next); }
+    function arrayText(value) { return Array.isArray(value) ? value.join('\n') : ''; }
+    function parseArray(value) { return String(value || '').split(/[\n,]/).map(function (item) { return item.trim(); }).filter(Boolean); }
+    function date(value) { if (!value) return '—'; return String(value).slice(0, 10); }
+
+    function resetForm() {
+      setValue('id', ''); setValue('version', ''); setValue('name', ''); setValue('slug', ''); setValue('lang', 'zh');
+      setValue('year', new Date().getFullYear()); setValue('projectType', ''); setValue('status', ''); setValue('summary', '');
+      setValue('role', ''); setValue('sortOrder', 99); setValue('body', ''); setValue('cover', ''); setValue('coverAlt', '');
+      setValue('repoUrl', ''); setValue('demoUrl', ''); setValue('docsUrl', ''); setValue('tags', ''); setValue('highlights', '');
+      setChecked('featured', false); setChecked('visible', true);
+      formTitle.textContent = '新建项目'; saveButton.textContent = '保存项目'; cancelButton.hidden = true;
+      formCard.hidden = false; formCard.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      fields.name.focus();
+    }
+
+    function edit(project) {
+      setValue('id', project.id); setValue('version', project.version); setValue('name', project.name); setValue('slug', project.slug);
+      setValue('lang', project.lang); setValue('year', project.year); setValue('projectType', project.projectType); setValue('status', project.status);
+      setValue('summary', project.summary); setValue('role', project.role); setValue('sortOrder', project.sortOrder); setValue('body', project.body);
+      setValue('cover', project.cover); setValue('coverAlt', project.coverAlt); setValue('repoUrl', project.repoUrl); setValue('demoUrl', project.demoUrl);
+      setValue('docsUrl', project.docsUrl); setValue('tags', arrayText(project.tags)); setValue('highlights', arrayText(project.highlights));
+      setChecked('featured', project.featured); setChecked('visible', project.visible);
+      formTitle.textContent = '编辑项目'; saveButton.textContent = '保存修改'; cancelButton.hidden = false;
+      formCard.hidden = false; formCard.scrollIntoView({ block: 'start', behavior: 'smooth' }); fields.name.focus();
+    }
+
+    function render() {
+      list.textContent = '';
+      if (!projects.length) { var empty = document.createElement('p'); empty.className = 'project-empty'; empty.textContent = '还没有项目，请先新建一个。'; list.appendChild(empty); return; }
+      projects.forEach(function (project) {
+        var row = document.createElement('article'); row.className = 'card project-row';
+        var main = document.createElement('div'); main.className = 'project-row-main';
+        var heading = document.createElement('div'); heading.className = 'project-row-heading';
+        var title = document.createElement('strong'); title.textContent = project.name;
+        var badge = document.createElement('span'); badge.className = 'project-badge'; badge.textContent = project.featured ? '精选' : (project.visible ? '公开' : '隐藏');
+        heading.appendChild(title); heading.appendChild(badge); main.appendChild(heading);
+        var meta = document.createElement('p'); meta.className = 'project-row-meta'; meta.textContent = `${project.lang === 'en' ? 'EN' : 'ZH'} · ${project.status || '未设置状态'} · ${date(project.updatedAt)}`; main.appendChild(meta);
+        var summary = document.createElement('p'); summary.className = 'project-row-summary'; summary.textContent = project.summary; main.appendChild(summary);
+        var actions = document.createElement('div'); actions.className = 'project-row-actions';
+        var editButton = document.createElement('button'); editButton.type = 'button'; editButton.className = 'button button--secondary'; editButton.textContent = '编辑'; editButton.addEventListener('click', function () { edit(project); });
+        var hideButton = document.createElement('button'); hideButton.type = 'button'; hideButton.className = 'button button--secondary'; hideButton.textContent = project.visible ? '隐藏' : '已隐藏'; hideButton.disabled = !project.visible;
+        hideButton.addEventListener('click', async function () {
+          if (!window.confirm('确定隐藏这个项目吗？')) return;
+          hideButton.disabled = true;
+          try {
+            var response = await fetch('/api/projects/' + encodeURIComponent(project.id), { method: 'DELETE', credentials: 'include', headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken }, body: JSON.stringify({ expectedVersion: project.version }) });
+            if (!response.ok) throw new Error('hide');
+            await load(); setMessage('项目已隐藏。', 'success');
+          } catch (error) { setMessage('隐藏失败，请刷新后重试。', 'error'); hideButton.disabled = false; }
+        });
+        actions.appendChild(editButton); actions.appendChild(hideButton); row.appendChild(main); row.appendChild(actions); list.appendChild(row);
+      });
+    }
+
+    async function load() {
+      var response = await fetch('/api/projects', { credentials: 'include' });
+      if (!response.ok) throw new Error(response.status === 403 ? '只有所有者可以管理项目。' : '项目列表读取失败。');
+      var data = await response.json(); projects = Array.isArray(data.projects) ? data.projects : []; render();
+    }
+
+    form.addEventListener('submit', async function (event) {
+      event.preventDefault();
+      saveButton.disabled = true; setMessage('正在保存…');
+      var id = value('id');
+      var payload = {
+        expectedVersion: value('version') ? Number(value('version')) : undefined,
+        name: value('name'), slug: value('slug'), lang: value('lang'), year: Number(value('year')), summary: value('summary'), body: value('body'),
+        cover: value('cover'), coverAlt: value('coverAlt'), repoUrl: value('repoUrl'), demoUrl: value('demoUrl'), docsUrl: value('docsUrl'),
+        projectType: value('projectType'), status: value('status'), role: value('role'), sortOrder: Number(value('sortOrder')), tags: parseArray(value('tags')), highlights: String(value('highlights')).split('\n').map(function (item) { return item.trim(); }).filter(Boolean),
+        featured: fields.featured.checked, visible: fields.visible.checked,
+      };
+      try {
+        var response = await fetch(id ? '/api/projects/' + encodeURIComponent(id) : '/api/projects', { method: id ? 'PATCH' : 'POST', credentials: 'include', headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken }, body: JSON.stringify(payload) });
+        var data = await response.json().catch(function () { return {}; });
+        if (!response.ok) throw new Error(typeof data.error === 'string' ? data.error : '保存失败，请稍后重试。');
+        await load(); resetForm(); formCard.hidden = true; setMessage(id ? '项目修改已保存。' : '项目已创建。', 'success');
+      } catch (error) { setMessage(error instanceof Error ? error.message : '保存失败，请稍后重试。', 'error'); }
+      finally { saveButton.disabled = false; }
+    });
+
+    cancelButton.addEventListener('click', function () { formCard.hidden = true; resetForm(); formCard.hidden = true; });
+    newButton.addEventListener('click', resetForm);
+
+    (async function init() {
+      try {
+        var meResponse = await fetch('/api/auth/me', { credentials: 'include' });
+        if (meResponse.status === 401) { window.location.href = '/admin/login/'; return; }
+        var me = await meResponse.json();
+        csrfToken = typeof me.csrfToken === 'string' ? me.csrfToken : '';
+        if (me.user && me.user.role !== 'owner') { setMessage('只有所有者可以管理项目。', 'error'); newButton.hidden = true; return; }
+        await load(); setMessage('已加载项目列表。');
+      } catch (error) { setMessage(error instanceof Error ? error.message : '项目列表读取失败，请刷新重试。', 'error'); }
+    })();
+  })();
+</script>
+
+<style>
+  .projects-admin { display: grid; gap: 24px; }
+  .admin-page-head { display: flex; align-items: end; justify-content: space-between; gap: 24px; }
+  .admin-page-head .page-title { margin: 0; }
+  .admin-sub { max-width: 66ch; margin: 8px 0 0; color: var(--text-muted); }
+  .admin-message { min-height: 1.5em; margin: 0; color: var(--text-muted); font-size: 0.88rem; }
+  .admin-message[data-kind='error'] { color: var(--accent-strong); }
+  .admin-message[data-kind='success'] { color: var(--success); }
+  .project-form-card { display: grid; gap: 18px; padding: 24px; }
+  .form-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .form-head h2 { margin: 0; font-size: 1.2rem; }
+  .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; }
+  .field { display: grid; gap: 6px; }
+  .field--wide { grid-column: 1 / -1; }
+  .field span { color: var(--text-soft); font-size: 0.82rem; font-weight: 750; }
+  .field input, .field select, .field textarea { width: 100%; padding: 0.65rem 0.72rem; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--text); font: inherit; }
+  .field textarea { resize: vertical; }
+  .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--focus); outline: 2px solid color-mix(in srgb, var(--focus) 30%, transparent); }
+  .check-row { display: flex; flex-wrap: wrap; gap: 18px; }
+  .check-label { display: inline-flex; align-items: center; gap: 8px; color: var(--text-soft); font-weight: 700; }
+  .project-list { display: grid; gap: 12px; }
+  .project-empty { margin: 0; color: var(--text-muted); }
+  .project-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 18px 20px; }
+  .project-row-main { display: grid; min-width: 0; gap: 4px; }
+  .project-row-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+  .project-row-heading strong { font-size: 1.05rem; }
+  .project-badge { padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-muted); font-size: 0.7rem; white-space: nowrap; }
+  .project-row-meta, .project-row-summary { margin: 0; color: var(--text-muted); font-size: 0.84rem; }
+  .project-row-actions { display: flex; flex: 0 0 auto; gap: 8px; }
+  @media (max-width: 760px) { .admin-page-head, .project-row { align-items: flex-start; flex-direction: column; } .field-grid { grid-template-columns: 1fr; } .field--wide { grid-column: auto; } .project-row-actions { width: 100%; } .project-row-actions .button { flex: 1; } }
+</style>

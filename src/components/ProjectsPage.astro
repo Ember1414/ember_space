@@ -3,8 +3,10 @@ import { getCollection } from 'astro:content';
 import { ExternalLink, Github } from 'lucide-astro';
 import { SITE } from '../consts';
 import { t, type Lang } from '../i18n/ui';
-import { getGitHubRepos, repositoryUrlKey, type Repo } from '../lib/github';
-import { getContributions } from '../lib/contributions';
+import { getCachedGitHubRepos, repositoryUrlKey, type Repo } from '../lib/github';
+import { getCachedContributions } from '../lib/contributions';
+import { getAllProjects, projectFromCollection, type ProjectRecord } from '../lib/projects';
+import { runtimeEnv } from '../lib/db';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import ProjectCard from './ProjectCard.astro';
 import RepoCard from './RepoCard.astro';
@@ -14,15 +16,19 @@ interface Props { lang: Lang; }
 const { lang } = Astro.props;
 const isZh = lang === 'zh';
 const base = isZh ? '' : '/en';
-const projects = (await getCollection('projects', ({ data }) => data.lang === lang))
+const collectionProjects = (await getCollection('projects', ({ data }) => data.lang === lang))
   .sort((a, b) => a.data.order - b.data.order || b.data.year - a.data.year);
-const repos = await getGitHubRepos();
+const db = runtimeEnv(Astro.locals)?.DB;
+const projects: ProjectRecord[] = db
+  ? await getAllProjects(db, lang)
+  : collectionProjects.map(projectFromCollection);
+const repos = getCachedGitHubRepos();
 
 // 精选项目（内容库策划）永远排在自动同步的 GitHub 仓库之前；同一仓库不重复出现
 const repoByKey = new Map(repos.map((repo) => [repositoryUrlKey(repo.html_url) ?? '', repo] as const));
-const curated: { project: (typeof projects)[number]; repo: Repo | null }[] = projects.map((project) => ({
+const curated: { project: ProjectRecord; repo: Repo | null }[] = projects.map((project) => ({
   project,
-  repo: repoByKey.get(repositoryUrlKey(project.data.repo) ?? '') ?? null,
+  repo: repoByKey.get(repositoryUrlKey(project.repoUrl) ?? '') ?? null,
 }));
 const curatedRepoKeys = new Set(
   curated.flatMap(({ repo }) => {
@@ -55,7 +61,7 @@ const labels = isZh
       less: 'Less',
       more: 'More',
     };
-const contributions = await getContributions();
+const contributions = getCachedContributions();
 ---
 
 <BaseLayout

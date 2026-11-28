@@ -17,6 +17,11 @@ export function canManageMembers(user: AuthenticatedUser): boolean {
   return user.active && user.role === 'owner';
 }
 
+/** 精选项目的展示内容属于站点策划，只允许所有者管理。 */
+export function canManageProjects(user: AuthenticatedUser): boolean {
+  return user.active && user.role === 'owner';
+}
+
 export function canCreatePost(user: AuthenticatedUser): boolean {
   return user.active && (user.role === 'owner' || user.role === 'editor');
 }

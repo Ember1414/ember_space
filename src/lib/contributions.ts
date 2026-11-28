@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { SITE } from '../consts';
+import cachedContributions from '../data/github-contributions.json';
 
 const CACHE = path.resolve('src/data/github-contributions.json');
 
@@ -101,4 +102,10 @@ function toDataFromCache(): ContributionsData | null {
 export function getContributions(): Promise<ContributionsData | null> {
   contributionsRequest ??= load();
   return contributionsRequest;
+}
+
+/** 运行时回退：Worker 请求使用构建时保存的 JSON 快照，不读取 node:fs。 */
+export function getCachedContributions(): ContributionsData | null {
+  const cache = cachedContributions as CacheShape;
+  return Array.isArray(cache.days) && cache.days.length > 0 ? toData(cache.total, cache.days) : null;
 }

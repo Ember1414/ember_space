@@ -44,6 +44,7 @@ const pageTitle = `${title} · ${SITE.title}`;
           <a href="/admin/">文章</a>
           <a href="/admin/posts/new/">新建文章</a>
           <a href="/admin/links/">网址</a>
+          <a href="/admin/projects/" data-owner-only hidden>项目</a>
           <a href="/admin/about/" data-owner-only hidden>关于</a>
           <a href="/admin/members/" data-owner-only hidden>成员</a>
           <a href="/admin/settings/">设置</a>
@@ -82,7 +83,7 @@ const pageTitle = `${title} · ${SITE.title}`;
         document.querySelectorAll<HTMLElement>('[data-owner-only]').forEach((element) => {
           element.hidden = !isOwner;
         });
-        if (!isOwner && window.location.pathname.startsWith('/admin/members')) {
+        if (!isOwner && (window.location.pathname.startsWith('/admin/members') || window.location.pathname.startsWith('/admin/about') || window.location.pathname.startsWith('/admin/projects'))) {
           window.location.replace('/admin/');
         }
       } catch {

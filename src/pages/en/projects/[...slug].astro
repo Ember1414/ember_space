@@ -1,32 +1,28 @@
 ---
 import { getCollection } from 'astro:content';
-import type { CollectionEntry } from 'astro:content';
 import BaseLayout from '../../../layouts/BaseLayout.astro';
 import ProjectPage from '../../../templates/ProjectPage.astro';
+import DbProjectPage from '../../../templates/DbProjectPage.astro';
+import { runtimeEnv } from '../../../lib/db';
+import { getPublicProjectBySlug } from '../../../lib/projects';
 
-export const prerender = true;
+export const prerender = false;
 
-interface Props {
-  project: CollectionEntry<'projects'>;
-}
+const slug = Astro.params.slug ?? '';
+const env = runtimeEnv(Astro.locals);
+const dbProject = env.DB ? await getPublicProjectBySlug(env.DB, slug, 'en') : null;
+const fallbackProject = dbProject
+  ? null
+  : (await getCollection('projects', ({ data }) => data.lang === 'en')).find((project) => project.id === slug) ?? null;
 
-export async function getStaticPaths() {
-  const projects = await getCollection('projects', ({ data }) => data.lang === 'en');
-  return projects.map((project) => ({
-    params: { slug: project.id },
-    props: { project },
-  }));
-}
-
-const { project } = Astro.props as Props;
+if (!dbProject && !fallbackProject) return Astro.redirect('/en/404/', 404);
+const title = dbProject?.name ?? fallbackProject!.data.name;
+const description = dbProject?.summary ?? fallbackProject!.data.description;
+const image = dbProject ? dbProject.cover ?? undefined : fallbackProject?.data.image?.src;
 ---
 
-<BaseLayout
-  lang="en"
-  title={project.data.name}
-  description={project.data.description}
-  canonicalPath={`/en/projects/${project.id}/`}
-  image={project.data.image?.src}
->
-  <ProjectPage lang="en" project={project} />
+<BaseLayout lang="en" title={title} description={description} canonicalPath={`/en/projects/${slug}/`} image={image}>
+  {dbProject
+    ? <DbProjectPage lang="en" project={dbProject} />
+    : <ProjectPage lang="en" project={fallbackProject!} />}
 </BaseLayout>

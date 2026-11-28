@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { SITE } from '../consts';
+import cachedRepositories from '../data/github-repos.json';
 
 export { repositoryUrlKey } from './repoUrl';
 
@@ -90,4 +91,9 @@ async function loadGitHubRepos(): Promise<Repo[]> {
 export function getGitHubRepos(): Promise<Repo[]> {
   repositoryRequest ??= loadGitHubRepos();
   return repositoryRequest;
+}
+
+/** 运行时回退：Cloudflare Worker 请求不能依赖构建期的 node:fs 缓存读取。 */
+export function getCachedGitHubRepos(): Repo[] {
+  return sortRepositoriesByPushDate(cachedRepositories as Repo[]);
 }

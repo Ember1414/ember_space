@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canCreatePost, canDeletePost, canEditPost, canManageMembers, canPublishPost, canSetPostStatus } from './policy';
+import { canCreatePost, canDeletePost, canEditPost, canManageMembers, canManageProjects, canPublishPost, canSetPostStatus } from './policy';
 
 describe('authorization policy', () => {
   const owner = { id: 'owner', role: 'owner' as const, active: true };
@@ -14,6 +14,13 @@ describe('authorization policy', () => {
     expect(canManageMembers(owner)).toBe(true);
     expect(canManageMembers(editor)).toBe(false);
     expect(canManageMembers(suspended)).toBe(false);
+  });
+
+  it('gives curated project management only to the active owner', () => {
+    expect(canManageProjects(owner)).toBe(true);
+    expect(canManageProjects(editor)).toBe(false);
+    expect(canManageProjects(reader)).toBe(false);
+    expect(canManageProjects(suspended)).toBe(false);
   });
 
   it('allows editors to create, edit, and publish only their own posts', () => {

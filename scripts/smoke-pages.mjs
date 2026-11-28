@@ -237,6 +237,8 @@ function postInput({ slug, title, body, status = 'draft' }) {
 async function runSmoke(baseUrl, fixture) {
   const state = {
     editorId: null,
+    projectId: null,
+    projectVersion: null,
     editorPostId: null,
     editorPostVersion: null,
     ownerPostId: null,
@@ -363,6 +365,88 @@ async function runSmoke(baseUrl, fixture) {
     expectStatus(result, 200, 'editor login');
     assert.equal(result.data?.user?.role, 'editor');
     editor = { cookie: cookieFrom(result.response), csrf: result.data.csrfToken };
+  });
+
+  await check('project management is owner-only and owner changes are public immediately', async () => {
+    const editorList = await request(baseUrl, '/api/projects', { cookie: editor.cookie });
+    expectStatus(editorList, 403, 'editor project listing');
+
+    const created = await request(baseUrl, '/api/projects', {
+      method: 'POST',
+      cookie: owner.cookie,
+      csrf: owner.csrf,
+      json: {
+        slug: fixture.projectSlug,
+        lang: 'zh',
+        name: fixture.projectName,
+        summary: `Summary for ${fixture.projectName}`,
+        body: '# Smoke project',
+        projectType: 'Test',
+        status: '持续验证',
+        role: '测试所有者权限',
+        year: 2026,
+        tags: ['Smoke'],
+        highlights: ['Owner-only project management'],
+        featured: false,
+        sortOrder: 99,
+        visible: true,
+      },
+    });
+    expectStatus(created, 201, 'owner project creation');
+    assert.equal(created.data?.project?.name, fixture.projectName);
+    state.projectId = created.data.project.id;
+    state.projectVersion = created.data.project.version;
+    const publicDetail = await request(baseUrl, `/projects/${fixture.projectSlug}/?smoke=${fixture.runId}`);
+    expectStatus(publicDetail, 200, 'new project public detail');
+    assert.ok(publicDetail.text.includes(fixture.projectName), 'New project is absent from the public detail page.');
+
+    const editorWrite = await request(baseUrl, `/api/projects/${state.projectId}`, {
+      method: 'PATCH',
+      cookie: editor.cookie,
+      csrf: editor.csrf,
+      json: { expectedVersion: state.projectVersion, name: 'Unauthorized project edit' },
+    });
+    expectStatus(editorWrite, 403, 'editor project update');
+
+    const updated = await request(baseUrl, `/api/projects/${state.projectId}`, {
+      method: 'PATCH',
+      cookie: owner.cookie,
+      csrf: owner.csrf,
+      json: {
+        expectedVersion: state.projectVersion,
+        slug: fixture.projectSlug,
+        lang: 'zh',
+        name: `${fixture.projectName} Updated`,
+        summary: 'Updated smoke project summary',
+        body: '# Updated smoke project',
+        projectType: 'Test',
+        status: '已验证',
+        role: '测试所有者权限',
+        year: 2026,
+        tags: ['Smoke', 'Updated'],
+        highlights: ['Public content changes without a redeploy'],
+        featured: true,
+        sortOrder: 1,
+        visible: true,
+      },
+    });
+    expectStatus(updated, 200, 'owner project update');
+    assert.equal(updated.data?.project?.version, state.projectVersion + 1);
+    state.projectVersion = updated.data.project.version;
+
+    const updatedDetail = await request(baseUrl, `/projects/${fixture.projectSlug}/?smoke=${fixture.runId}`);
+    expectStatus(updatedDetail, 200, 'updated project public detail');
+    assert.ok(updatedDetail.text.includes('Updated smoke project summary'), 'Updated project summary is absent from the public page.');
+
+    const hidden = await request(baseUrl, `/api/projects/${state.projectId}`, {
+      method: 'DELETE',
+      cookie: owner.cookie,
+      csrf: owner.csrf,
+      json: { expectedVersion: state.projectVersion },
+    });
+    expectStatus(hidden, 200, 'owner project hide');
+    const hiddenDetail = await request(baseUrl, `/projects/${fixture.projectSlug}/?smoke=${fixture.runId}`);
+    expectStatus(hiddenDetail, 404, 'hidden project public detail');
   });
 
   await check('editor cannot use owner-only member or invitation APIs', async () => {
@@ -769,6 +853,8 @@ async function main() {
     unauthorizedInviteEmail: `other-${runId}@example.test`,
     editorDisplayName: `Smoke Editor ${runId}`,
     editorPassword: `Editor-${randomSecret(18)}!1a`,
+    projectSlug: `smoke-project-${runId}`,
+    projectName: `Smoke Project ${runId}`,
     editorPostSlug: `smoke-${runId}-editor-post`,
     editorPostTitle: `Smoke published post ${runId}`,
     ownerPostSlug: `smoke-${runId}-owner-post`,

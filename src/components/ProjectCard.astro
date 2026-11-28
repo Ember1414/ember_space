@@ -1,29 +1,27 @@
 ---
-import { Image } from 'astro:assets';
 import { ArrowRight, ArrowUpRight, Github, Star } from 'lucide-astro';
-import type { CollectionEntry } from 'astro:content';
 import { t, type Lang } from '../i18n/ui';
 import { formatRepositoryDate } from '../lib/github';
+import type { ProjectRecord } from '../lib/projects';
 
 interface Props {
-  project: CollectionEntry<'projects'>;
+  project: ProjectRecord;
   lang?: Lang;
   updatedAt?: string | null;
   stars?: number;
 }
 
 const { project, lang = 'zh', updatedAt = null, stars } = Astro.props;
-const data = project.data;
 const base = lang === 'en' ? '/en' : '';
-const detailHref = `${base}/projects/${project.id}/`;
+const detailHref = `${base}/projects/${project.slug}/`;
 const updatedDate = formatRepositoryDate(updatedAt);
-const dateLabel = updatedDate ?? String(data.year);
+const dateLabel = updatedDate ?? String(project.year);
 ---
 
 <article class="card project-card">
-  {data.image ? (
+  {project.cover ? (
     <div class="card-media">
-      <Image src={data.image} alt={data.imageAlt ?? ''} widths={[480, 760]} sizes="(max-width: 760px) 100vw, 50vw" loading="lazy" />
+      <img src={project.cover} alt={project.coverAlt ?? ''} loading="lazy" />
     </div>
   ) : (
     <div class="card-media project-fallback">
@@ -31,29 +29,29 @@ const dateLabel = updatedDate ?? String(data.year);
         <small>{updatedDate ? (lang === 'zh' ? '更新于' : 'Updated') : (lang === 'zh' ? '年份' : 'Year')}</small>
         {updatedAt && updatedDate ? <time datetime={updatedAt}>{dateLabel}</time> : <span>{dateLabel}</span>}
       </span>
-      <span aria-hidden="true">{data.tags[0] ?? 'BUILD'}</span>
+      <span aria-hidden="true">{project.tags[0] ?? 'BUILD'}</span>
     </div>
   )}
   <div class="card-body">
     <div class="project-kicker">
-      <span>{data.status ?? data.year}</span>
-      {data.role && <span>{data.role}</span>}
+      <span>{project.status || project.year}</span>
+      {project.role && <span>{project.role}</span>}
       {typeof stars === 'number' && <span class="project-stars"><Star size={13} aria-hidden="true" /> {stars}</span>}
     </div>
-    <h3><a href={detailHref}>{data.name}</a></h3>
-    <p>{data.description}</p>
-    {data.highlights.length > 0 && (
+    <h3><a href={detailHref}>{project.name}</a></h3>
+    <p>{project.summary}</p>
+    {project.highlights.length > 0 && (
       <ul class="highlights">
-        {data.highlights.slice(0, 3).map((highlight) => <li>{highlight}</li>)}
+        {project.highlights.slice(0, 3).map((highlight) => <li>{highlight}</li>)}
       </ul>
     )}
     <ul class="tag-list">
-      {data.tags.map((tag) => <li><span class="tag">{tag}</span></li>)}
+      {project.tags.map((tag) => <li><span class="tag">{tag}</span></li>)}
     </ul>
     <div class="project-links">
       <a href={detailHref}>{t(lang, 'projects.caseStudy')} <ArrowRight size={15} aria-hidden="true" /></a>
-      {data.url && <a href={data.url} target="_blank" rel="noopener">{t(lang, 'projects.visit')} <ArrowUpRight size={15} aria-hidden="true" /></a>}
-      {data.repo && <a href={data.repo} target="_blank" rel="noopener"><Github size={15} aria-hidden="true" /> {t(lang, 'projects.source')}</a>}
+      {project.demoUrl && <a href={project.demoUrl} target="_blank" rel="noopener">{t(lang, 'projects.visit')} <ArrowUpRight size={15} aria-hidden="true" /></a>}
+      {project.repoUrl && <a href={project.repoUrl} target="_blank" rel="noopener"><Github size={15} aria-hidden="true" /> {t(lang, 'projects.source')}</a>}
     </div>
   </div>
 </article>

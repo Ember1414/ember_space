@@ -10,16 +10,20 @@ import type { Lang } from '../i18n/ui';
 import { t, tf } from '../i18n/ui';
 import { getCollection } from 'astro:content';
 import { repositoryUrlKey } from '../lib/repoUrl';
+import { getAllProjects, projectFromCollection } from '../lib/projects';
+import { runtimeEnv } from '../lib/db';
 import reposCache from '../data/github-repos.json';
 import '../styles/pages/home.css';
 
 interface Props { lang: Lang; posts: PostSummary[]; }
 const { lang, posts } = Astro.props;
 const base = lang === 'en' ? '/en' : '';
-const projects = (await getCollection('projects', ({ data }) => data.lang === lang)).sort((a, b) => a.data.order - b.data.order || b.data.year - a.data.year);
+const projectEntries = (await getCollection('projects', ({ data }) => data.lang === lang)).sort((a, b) => a.data.order - b.data.order || b.data.year - a.data.year);
+const db = runtimeEnv(Astro.locals)?.DB;
+const projects = db ? await getAllProjects(db, lang) : projectEntries.map(projectFromCollection);
 const featuredPost = posts.find((post) => post.featured) ?? posts[0];
 const latest = posts.filter((post) => post.slug !== featuredPost?.slug).slice(0, 4);
-const featuredProject = projects.find(({ data }) => data.featured) ?? projects[0];
+const featuredProject = projects.find((project) => project.featured) ?? projects[0];
 const emptyText = lang === 'zh' ? '这里会展示经过整理的工程笔记与实践记录。' : 'No published English post is available yet.';
 const tagCount = new Set(posts.flatMap((post) => post.tags)).size;
 const establishedMs = Date.parse(SITE.established);
@@ -29,7 +33,7 @@ const repoKeys = new Set(
   reposCache.map((repo) => repositoryUrlKey(repo.html_url) ?? '').filter(Boolean),
 );
 const curatedOnly = projects.filter((project) => {
-  const key = repositoryUrlKey(project.data.repo) ?? '';
+  const key = repositoryUrlKey(project.repoUrl) ?? '';
   return !key || !repoKeys.has(key);
 }).length;
 const projectTotal = repoKeys.size + curatedOnly;

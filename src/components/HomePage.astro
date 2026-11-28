@@ -5,6 +5,7 @@ import { ArrowRight } from 'lucide-astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import { t, tf, type Lang } from '../i18n/ui';
 import { getGitHubRepos } from '../lib/github';
+import { projectFromCollection } from '../lib/projects';
 import Hero from './Hero.astro';
 import PostCard from './PostCard.astro';
 import ProjectCard from './ProjectCard.astro';
@@ -22,12 +23,13 @@ const base = isZh ? '' : '/en';
 const posts = (await getCollection('posts', ({ data }) => !data.draft && data.lang === lang))
   .sort((a, b) => b.data.pubDate.valueOf() - a.data.pubDate.valueOf());
 const projects = (await getCollection('projects', ({ data }) => data.lang === lang))
-  .sort((a, b) => a.data.order - b.data.order || b.data.year - a.data.year);
+  .sort((a, b) => a.data.order - b.data.order || b.data.year - a.data.year)
+  .map(projectFromCollection);
 
 const featuredPost = posts.find(({ data }) => data.featured) ?? posts[0];
-const featuredProject = projects.find(({ data }) => data.featured) ?? projects[0];
+const featuredProject = projects.find((project) => project.featured) ?? projects[0];
 const latestPosts = posts.filter(({ id }) => id !== featuredPost?.id).slice(0, 4);
-const featuredRepoUrl = featuredProject?.data.repo?.replace(/\/$/, '').toLowerCase();
+const featuredRepoUrl = featuredProject?.repoUrl?.replace(/\/$/, '').toLowerCase();
 const repos = (await getGitHubRepos())
   .filter(({ html_url }) => html_url.replace(/\/$/, '').toLowerCase() !== featuredRepoUrl)
   .slice(0, 4);
