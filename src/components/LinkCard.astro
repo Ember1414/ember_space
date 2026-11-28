@@ -22,10 +22,21 @@ const types = zh
     <div class="link-meta"><span>{types[link.linkType]}</span>{link.featured && <span class="link-pick">{zh ? '精选' : 'Pick'}</span>}{link.status === 'broken' && <span class="link-broken">{zh ? '可能失效' : 'May be unavailable'}</span>}</div>
     <h3><a href={link.url} target="_blank" rel="noopener noreferrer">{link.title}<ArrowUpRight size={18} aria-hidden="true" /><span class="sr-only">{zh ? '（新窗口打开）' : ' (opens in a new tab)'}</span></a></h3>
     {link.description && <p class="link-description">{link.description}</p>}
-    {link.description.length > 140 && <details class="link-description-full"><summary>{zh ? '完整说明' : 'Full description'}</summary><p>{link.description}</p></details>}
+    {link.description && <details class="link-description-full"><summary>{zh ? '完整说明' : 'Full description'}</summary><p>{link.description}</p></details>}
     <div class="link-foot"><span class="link-domain">{domain}</span>{link.tags.length > 0 && <ul class="link-tags" aria-label={zh ? '标签' : 'Tags'}>{link.tags.map((tag) => <li>{tag}</li>)}</ul>}</div>
   </div>
 </article>
+
+<script>
+  const descriptions = document.querySelectorAll<HTMLElement>('.link-description');
+  function showExpansion(description: HTMLElement) {
+    const details = description.nextElementSibling;
+    if (details instanceof HTMLDetailsElement) details.hidden = description.scrollHeight <= description.clientHeight + 1;
+  }
+  const observer = new ResizeObserver((entries) => entries.forEach(({ target }) => showExpansion(target as HTMLElement)));
+  descriptions.forEach((description) => { showExpansion(description); observer.observe(description); });
+  void document.fonts.ready.then(() => descriptions.forEach(showExpansion));
+</script>
 
 <style>
   .link-card { display: flex; gap: 18px; height: 100%; padding: 24px; }

@@ -9,7 +9,8 @@ export const GET: APIRoute = async (context) => {
   if (auth instanceof Response) return auth;
   try {
     const [posts, projects, links, github, queue, revisions] = await Promise.all([
-      auth.db.prepare(`SELECT count(*) AS total, coalesce(sum(status = 'published'), 0) AS published,
+      auth.db.prepare(`SELECT count(*) AS total, coalesce(sum(status = 'published' AND deleted_at IS NULL), 0) AS published,
+        coalesce(sum(deleted_at IS NOT NULL), 0) AS trashed,
         coalesce(sum(length(CAST(body AS BLOB))), 0) AS bodyBytes FROM posts`).first(),
       auth.db.prepare('SELECT count(*) AS total, coalesce(sum(visible = 1), 0) AS visible FROM projects').first(),
       auth.db.prepare("SELECT count(*) AS total, coalesce(sum(visible = 1 AND status <> 'archived'), 0) AS visible FROM links").first(),

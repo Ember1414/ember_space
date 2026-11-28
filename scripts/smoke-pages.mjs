@@ -268,6 +268,21 @@ async function runSmoke(baseUrl, fixture, maintenanceUrl, runtimeDirectory, stat
     assert.equal(result.response.headers.get('x-frame-options'), 'DENY');
   });
 
+  await check('link read failures return an unavailable response in both languages', async () => {
+    await runWrangler(['d1', 'execute', 'ember-db', '--local', '--persist-to', stateDirectory,
+      '--command', 'ALTER TABLE links RENAME TO unavailable_links'], 'Simulate a link table failure', { cwd: runtimeDirectory });
+    try {
+      for (const path of ['/links/', '/en/links/']) {
+        const page = await request(baseUrl, path);
+        expectStatus(page, 503, 'unavailable link catalog');
+        assert.ok(page.response.headers.get('cache-control').includes('no-store'));
+      }
+    } finally {
+      await runWrangler(['d1', 'execute', 'ember-db', '--local', '--persist-to', stateDirectory,
+        '--command', 'ALTER TABLE unavailable_links RENAME TO links'], 'Restore link table', { cwd: runtimeDirectory });
+    }
+  });
+
   await check('setup rejects an untrusted origin without side effects', async () => {
     const result = await request(baseUrl, '/api/auth/setup', {
       method: 'POST',
@@ -502,6 +517,23 @@ async function runSmoke(baseUrl, fixture, maintenanceUrl, runtimeDirectory, stat
     }
   });
 
+  await check('project read failures preserve visibility decisions and do not break home articles', async () => {
+    await runWrangler(['d1', 'execute', 'ember-db', '--local', '--persist-to', stateDirectory,
+      '--command', 'ALTER TABLE projects RENAME TO unavailable_projects'], 'Simulate a project table failure', { cwd: runtimeDirectory });
+    try {
+      for (const prefix of ['', '/en']) {
+        const page = await request(baseUrl, `${prefix}/projects/`);
+        expectStatus(page, 503, 'unavailable project catalog');
+        assert.ok(!page.text.includes('https://github.com/Ember1414/ember_space'), 'A failed project read must not revive potentially hidden repositories.');
+        const home = await request(baseUrl, `${prefix}/`);
+        expectStatus(home, 200, 'home article section survives a project failure');
+      }
+    } finally {
+      await runWrangler(['d1', 'execute', 'ember-db', '--local', '--persist-to', stateDirectory,
+        '--command', 'ALTER TABLE unavailable_projects RENAME TO projects'], 'Restore project table', { cwd: runtimeDirectory });
+    }
+  });
+
   await check('GitHub snapshots update the catalog, details and homepage with owner-only sync controls', async () => {
     const index = await request(baseUrl, '/projects/');
     expectStatus(index, 200, 'project catalog using D1 snapshot');
@@ -668,6 +700,29 @@ async function runSmoke(baseUrl, fixture, maintenanceUrl, runtimeDirectory, stat
     assert.ok(!archivedPage.text.includes(fixture.linkTitle), 'Archived link leaked to the public page.');
     const removed = await request(baseUrl, `/api/links/${id}`, { method: 'DELETE', cookie: editor.cookie, csrf: editor.csrf });
     expectStatus(removed, 200, 'editor link deletion');
+  });
+
+  await check('the gallery shows recent uploads first and uses stable pagination after deletion', async () => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jU1sAAAAASUVORK5CYII=', 'base64');
+    const keys = [];
+    for (let index = 0; index < 26; index++) {
+      const body = new FormData(); body.append('file', new File([png], 'gallery.png', { type: 'image/png' }));
+      const saved = await request(baseUrl, '/api/images', { method: 'POST', cookie: editor.cookie, csrf: editor.csrf, body });
+      expectStatus(saved, 201, 'gallery upload'); keys.push(saved.data.key);
+    }
+    const first = await request(baseUrl, '/api/images', { cookie: owner.cookie });
+    expectStatus(first, 200, 'gallery first page');
+    assert.equal(first.data.images.length, 24);
+    assert.equal(first.data.images[0].key, keys.at(-1), 'Latest upload must appear on page one.');
+    assert.ok(first.data.cursor);
+    expectStatus(await request(baseUrl, `/api/images/${keys.at(-1)}`, { method: 'DELETE', cookie: editor.cookie, csrf: editor.csrf }), 200, 'delete first-page image');
+    const second = await request(baseUrl, `/api/images?cursor=${encodeURIComponent(first.data.cursor)}`, { cookie: owner.cookie });
+    expectStatus(second, 200, 'gallery second page after deletion');
+    const combined = [...first.data.images, ...second.data.images].map((image) => image.key);
+    assert.equal(new Set(combined).size, combined.length, 'Gallery pagination repeated an object.');
+    assert.equal(keys.filter((key) => combined.includes(key)).length, 26, 'Deleting on the first page skipped an unseen image.');
+    expectStatus(await request(baseUrl, '/api/images?cursor=invalid', { cookie: owner.cookie }), 400, 'invalid gallery cursor');
+    for (const key of keys.slice(0, -1)) expectStatus(await request(baseUrl, `/api/images/${key}`, { method: 'DELETE', cookie: editor.cookie, csrf: editor.csrf }), 200, 'gallery fixture cleanup');
   });
 
   await check('post API rejects non-canonical publication timestamps', async () => {
@@ -1009,6 +1064,11 @@ async function runSmoke(baseUrl, fixture, maintenanceUrl, runtimeDirectory, stat
     const missing = await request(baseUrl, `/api/posts/${state.editorPostId}`, { cookie: owner.cookie });
     expectStatus(missing, 404, 'deleted post lookup');
     const trash = await request(baseUrl, '/api/posts?trash=true', { cookie: owner.cookie });
+    const health = await request(baseUrl, '/api/health', { cookie: owner.cookie });
+    expectStatus(health, 200, 'health statistics with trashed articles');
+    assert.equal(health.data.posts.trashed, trash.data.total);
+    assert.equal(health.data.posts.published, trash.data.stats.published);
+    assert.equal(health.data.posts.total, trash.data.stats.total + trash.data.total);
     const archivedPost = trash.data.posts.find((post) => post.id === state.editorPostId);
     expectStatus(await request(baseUrl, `/api/posts/${state.editorPostId}`, { method: 'PATCH', cookie: editor.cookie, csrf: editor.csrf,
       json: { action: 'restore', expectedVersion: archivedPost.version } }), 403, 'editor cannot restore owner-withdrawn trash');

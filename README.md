@@ -24,7 +24,7 @@
 
 ## 开发与运维
 
-安装依赖后，同时运行 `npm run db:migrate` 和 `npm run search:migrate` 应用本地迁移。开发服务按本项目约定使用 `npx astro dev --background`。
+使用 Node.js 22.23.4 或更新版本。安装依赖后，同时运行 `npm run db:migrate` 和 `npm run search:migrate` 应用本地迁移。开发服务按本项目约定使用 `npx astro dev --background`。
 
 运行 `npm test`、`npx astro check`、`npm run build`、`npm run test:pages` 和 `npm run maintenance:check` 验证改动。Pages 冒烟使用隔离的本地内容库、搜索库和维护 Worker，覆盖 Cron、权限、图片、分页及数据库导出恢复。
 

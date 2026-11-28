@@ -2,18 +2,15 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import LinkCard from './LinkCard.astro';
 import { t, type Lang } from '../i18n/ui';
-import { runtimeEnv } from '../lib/db';
-import { getAllLinks, LINK_CATEGORIES, LINK_TYPES } from '../lib/links';
+import { LINK_CATEGORIES, LINK_TYPES } from '../lib/links';
+import type { loadLinkCatalog } from '../lib/public-catalogs';
 
-interface Props { lang: Lang }
-const { lang } = Astro.props;
+interface Props { lang: Lang; catalogState: Awaited<ReturnType<typeof loadLinkCatalog>> }
+const { lang, catalogState } = Astro.props;
 const base = lang === 'en' ? '/en' : '';
 
 const zh = lang === 'zh';
-let unavailable = false;
-let links: Awaited<ReturnType<typeof getAllLinks>> = [];
-try { links = await getAllLinks(runtimeEnv(Astro.locals)?.DB ?? null, true); }
-catch { unavailable = true; Astro.response.status = 503; }
+const { links, unavailable } = catalogState;
 const query = Astro.url.searchParams.get('q')?.trim().slice(0, 100) ?? '';
 const category = Astro.url.searchParams.get('category') ?? '';
 const type = Astro.url.searchParams.get('type') ?? '';

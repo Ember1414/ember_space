@@ -1,7 +1,11 @@
 ---
 import ProjectsPage from '../../components/ProjectsPage.astro';
+import { runtimeEnv } from '../../lib/db';
+import { loadProjectCatalog } from '../../lib/public-catalogs';
 
 export const prerender = false;
+const catalogState = await loadProjectCatalog(runtimeEnv(Astro.locals), 'zh');
+if (catalogState.unavailable) { Astro.response.status = 503; Astro.response.headers.set('Cache-Control', 'no-store'); Astro.response.headers.set('Retry-After', '60'); }
 ---
 
-<ProjectsPage lang="zh" />
+<ProjectsPage lang="zh" catalogState={catalogState} />

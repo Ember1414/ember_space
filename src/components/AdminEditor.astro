@@ -43,7 +43,7 @@ const initial = {
   publishAt: post?.publishAt ?? null,
   status: post?.status ?? 'draft',
   featured: post?.featured ?? false,
-  pubDate: post?.pubDate ? String(post.pubDate).slice(0, 10) : new Date().toISOString().slice(0, 10),
+  pubDate: post?.pubDate ? String(post.pubDate).slice(0, 10) : '',
   updatedDate: post?.updatedDate ? String(post.updatedDate).slice(0, 10) : '',
   version: post?.version ?? null,
   authorId: post?.authorId ?? null,
@@ -195,6 +195,7 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
 <script is:inline type="application/json" data-editor-initial set:html={serialized}></script>
 
 <script>
+  import { localDateInputValue } from '../lib/date';
   import { EditorLifecycle } from '../lib/admin/editor-lifecycle';
   import { safeMarkdownHtml } from '../lib/posts/render';
   import { compressUploadImage } from '../lib/admin/image-compression';
@@ -296,7 +297,7 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
       ? new Date(schedule.getTime() - schedule.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
     const scheduleHint = form.querySelector<HTMLElement>('[data-schedule-hint]');
     if (scheduleHint) scheduleHint.textContent = `时区：${Intl.DateTimeFormat().resolvedOptions().timeZone}。通常在到期后一分钟内发布。`;
-    set('#post-status', values.status || 'draft'); set('#post-date', values.pubDate || new Date().toISOString().slice(0, 10)); set('#post-content', values.content ?? values.body);
+    set('#post-status', values.status || 'draft'); set('#post-date', values.pubDate || localDateInputValue()); set('#post-content', values.content ?? values.body);
     const featured = form.querySelector<HTMLInputElement>('#post-featured'); if (featured) featured.checked = Boolean(values.featured);
   }
   setFields(initial);
@@ -364,7 +365,7 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
         ? new Date(scheduleInput.value).toISOString() : null,
       status: statusOverride || statusInput?.value || 'draft',
       featured: form.querySelector<HTMLInputElement>('#post-featured')?.checked || false,
-      pubDate: form.querySelector<HTMLInputElement>('#post-date')?.value || new Date().toISOString().slice(0, 10),
+      pubDate: form.querySelector<HTMLInputElement>('#post-date')?.value || localDateInputValue(),
     };
   }
 
@@ -860,15 +861,17 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
     galleryStatus.textContent = '正在读取图片和引用状态…';
     try {
       const response = await fetch(`/api/images${galleryCursor ? `?cursor=${encodeURIComponent(galleryCursor)}` : ''}`, { credentials: 'include' });
-      const data = await response.json().catch(() => ({})) as { images?: Array<{ key: string; referenced: boolean }>; cursor?: string | null; error?: string };
+      const data = await response.json().catch(() => ({})) as { images?: Array<{ key: string; referenced: boolean }>; cursor?: string | null; indexing?: boolean; error?: string };
       if (response.status === 401) { window.location.href = '/admin/login/'; return; }
       if (!response.ok) throw new Error(data.error || `读取图片库失败（${response.status}）`);
       const images = data.images ?? [];
       if (galleryGrid) for (const entry of images) galleryGrid.appendChild(galleryCard(entry));
       galleryCursor = data.cursor ?? null;
-      galleryMore.hidden = !galleryCursor;
-      if (!galleryGrid?.children.length) galleryEmpty?.removeAttribute('hidden');
-      galleryStatus.textContent = `已显示 ${galleryGrid?.children.length ?? 0} 张图片。引用状态以删除时的再次检查为准。`;
+      galleryMore.hidden = !galleryCursor && !data.indexing;
+      galleryMore.textContent = data.indexing ? '继续整理图片' : '加载更多';
+      if (!galleryGrid?.children.length && !data.indexing) galleryEmpty?.removeAttribute('hidden');
+      galleryStatus.textContent = data.indexing ? '正在分批整理已有图片，完成后按时间展示。请点击继续整理。'
+        : `已显示 ${galleryGrid?.children.length ?? 0} 张图片，新上传的图片排在前面。引用状态以删除时的再次检查为准。`;
     } catch (error) {
       galleryStatus.textContent = error instanceof Error ? error.message : '读取图片库失败。';
     } finally { galleryLoading = false; galleryMore.disabled = false; }
@@ -946,12 +949,13 @@ const serialized = JSON.stringify(initial).replace(/</g, '\\u003c');
   .gallery-head strong { font-size: 1.1rem; }
   .gallery-hint { margin: 0 0 14px; color: var(--text-muted); font-size: 0.8rem; }
   .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; overflow-y: auto; }
-  .gallery-card { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-soft); }
-  .gallery-card img { width: 100%; height: 100px; border-radius: 4px; object-fit: cover; background: var(--surface); }
-  .gallery-key { overflow: hidden; color: var(--text-muted); font-family: var(--font-mono); font-size: 0.75rem; text-overflow: ellipsis; white-space: nowrap; }
-  .gallery-actions { display: flex; gap: 6px; }
-  .gallery-actions .button { flex: 1; min-height: 34px; padding-inline: 8px; font-size: 0.76rem; }
-  .gallery-delete { color: var(--accent-strong); }
+  .gallery-grid :global(.gallery-card) { display: grid; min-width: 0; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-soft); }
+  .gallery-grid :global(.gallery-card img) { display: block; width: 100%; height: 100px; border-radius: 4px; object-fit: cover; background: var(--surface); }
+  .gallery-grid :global(.gallery-card small) { color: var(--text-muted); font-size: 0.75rem; }
+  .gallery-grid :global(.gallery-key) { overflow: hidden; color: var(--text-muted); font-family: var(--font-mono); font-size: 0.75rem; text-overflow: ellipsis; white-space: nowrap; }
+  .gallery-grid :global(.gallery-actions) { display: flex; gap: 6px; }
+  .gallery-grid :global(.gallery-actions .button) { flex: 1; min-height: 34px; padding-inline: 8px; font-size: 0.76rem; }
+  .gallery-grid :global(.gallery-delete) { color: var(--accent-strong); }
   .gallery-empty { margin: 18px 0 0; color: var(--text-muted); font-size: 0.88rem; }
   @media (max-width: 760px) {
     .editor-toolbar { align-items: start; flex-direction: column; }

@@ -10,7 +10,8 @@ import type { Lang } from '../i18n/ui';
 import { t, tf } from '../i18n/ui';
 import { getCollection } from 'astro:content';
 import { repositoryUrlKey } from '../lib/repoUrl';
-import { getAllProjects, projectFromCollection } from '../lib/projects';
+import { projectFromCollection } from '../lib/projects';
+import { loadProjectCatalog } from '../lib/public-catalogs';
 import { runtimeEnv } from '../lib/db';
 import { getGitHubCatalog } from '../lib/github-sync';
 import '../styles/pages/home.css';
@@ -20,8 +21,10 @@ interface Props { lang: Lang; posts: PostSummary[]; total?: number; topicsTotal?
 const { lang, posts, total = posts.length, topicsTotal } = Astro.props;
 const base = lang === 'en' ? '/en' : '';
 const projectEntries = (await getCollection('projects', ({ data }) => data.lang === lang)).sort((a, b) => a.data.order - b.data.order || b.data.year - a.data.year);
-const db = runtimeEnv(Astro.locals)?.DB;
-const allProjects = db ? await getAllProjects(db, lang, true) : projectEntries.map(projectFromCollection);
+const env = runtimeEnv(Astro.locals);
+const db = env.DB;
+const catalogState = await loadProjectCatalog(env, lang);
+const allProjects = catalogState.projects ?? projectEntries.map(projectFromCollection);
 const projects = allProjects.filter((project) => project.visible);
 const reposCache = (await getGitHubCatalog(db)).repositories;
 const featuredPost = posts.find((post) => post.featured) ?? posts[0];
@@ -34,7 +37,7 @@ const establishedMs = Date.parse(SITE.established);
 const siteDays = Number.isFinite(establishedMs) ? Math.max(1, Math.floor((Date.now() - establishedMs) / 86_400_000) + 1) : 0;
 // 收录项目数 = 项目页实际展示数：GitHub 仓库（构建期缓存）+ 未被仓库覆盖的策划条目，按仓库地址去重
 const curatedRepoKeys = new Set(allProjects.map((project) => repositoryUrlKey(project.repoUrl)));
-const projectTotal = projects.length + reposCache.filter((repo) => !curatedRepoKeys.has(repositoryUrlKey(repo.html_url))).length;
+const projectTotal = catalogState.unavailable ? '—' : projects.length + reposCache.filter((repo) => !curatedRepoKeys.has(repositoryUrlKey(repo.html_url))).length;
 const stats = [
   { value: String(total), label: lang === 'zh' ? '已发布文章' : 'Posts published' },
   { value: String(tagCount), label: lang === 'zh' ? '主题标签' : 'Topics' },
