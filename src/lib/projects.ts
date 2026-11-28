@@ -1,5 +1,6 @@
 import type { D1DatabaseLike } from './db';
 import type { CollectionEntry } from 'astro:content';
+import { repositoryUrlKey } from './repoUrl';
 
 export type ProjectLang = 'zh' | 'en';
 
@@ -284,6 +285,24 @@ export async function getProjectById(db: D1DatabaseLike, id: string): Promise<Pr
   return row ? mapProject(row) : null;
 }
 
+export class ProjectRepositoryConflict extends Error {
+  constructor(public readonly projectId: string) {
+    super('这个仓库在当前语言已有展示项目，请打开已有项目编辑。');
+  }
+}
+
+async function projectWriteError(db: D1DatabaseLike, error: unknown, input: ProjectInput, exceptId?: string): Promise<never> {
+  if (error instanceof Error && /UNIQUE constraint/i.test(error.message)) {
+    const key = repositoryUrlKey(input.repoUrl);
+    if (key) {
+      const existing = await db.prepare('SELECT id FROM projects WHERE repo_key = ? AND lang = ? LIMIT 1')
+        .bind(key, input.lang).first<{ id: string }>();
+      if (existing && existing.id !== exceptId) throw new ProjectRepositoryConflict(existing.id);
+    }
+  }
+  throw error;
+}
+
 export async function getPublicProjectBySlug(db: D1DatabaseLike, slug: string, lang: ProjectLang): Promise<ProjectRecord | null> {
   const row = await db.prepare(
     `SELECT ${PROJECT_COLUMNS} FROM projects WHERE slug = ? AND lang = ? AND visible = 1 LIMIT 1`,
@@ -297,14 +316,14 @@ export async function createProject(db: D1DatabaseLike, input: ProjectInput, own
     `INSERT INTO projects (
       id, slug, lang, name, summary, body, cover, cover_alt, repo_url, demo_url, docs_url,
       project_type, status, role, year, tags, highlights, featured, sort_order, visible,
-      owner_id, version, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      owner_id, version, created_at, updated_at, repo_key
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
   ).bind(
     id, input.slug, input.lang, input.name, input.summary, input.body, input.cover, input.coverAlt,
     input.repoUrl, input.demoUrl, input.docsUrl, input.projectType, input.status, input.role, input.year,
     JSON.stringify(input.tags), JSON.stringify(input.highlights), input.featured ? 1 : 0, input.sortOrder,
-    input.visible ? 1 : 0, ownerId, now, now,
-  ).run();
+    input.visible ? 1 : 0, ownerId, now, now, repositoryUrlKey(input.repoUrl),
+  ).run().catch((error: unknown) => projectWriteError(db, error, input));
   const project = await getProjectById(db, id);
   if (!project) throw new Error('Created project could not be read.');
   return project;
@@ -321,14 +340,14 @@ export async function updateProject(
     `UPDATE projects SET
       slug = ?, lang = ?, name = ?, summary = ?, body = ?, cover = ?, cover_alt = ?,
       repo_url = ?, demo_url = ?, docs_url = ?, project_type = ?, status = ?, role = ?, year = ?,
-      tags = ?, highlights = ?, featured = ?, sort_order = ?, visible = ?, updated_at = ?, version = version + 1
+      tags = ?, highlights = ?, featured = ?, sort_order = ?, visible = ?, updated_at = ?, repo_key = ?, version = version + 1
      WHERE id = ? AND version = ?`,
   ).bind(
     input.slug, input.lang, input.name, input.summary, input.body, input.cover, input.coverAlt,
     input.repoUrl, input.demoUrl, input.docsUrl, input.projectType, input.status, input.role, input.year,
     JSON.stringify(input.tags), JSON.stringify(input.highlights), input.featured ? 1 : 0, input.sortOrder,
-    input.visible ? 1 : 0, now, id, expectedVersion,
-  ).run();
+    input.visible ? 1 : 0, now, repositoryUrlKey(input.repoUrl), id, expectedVersion,
+  ).run().catch((error: unknown) => projectWriteError(db, error, input, id));
   return Number(result.meta.changes ?? 0) === 1;
 }
 

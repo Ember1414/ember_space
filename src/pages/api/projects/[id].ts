@@ -13,6 +13,7 @@ import {
   parseExpectedProjectVersion,
   parseProjectInput,
   updateProject,
+  ProjectRepositoryConflict,
 } from '../../../lib/projects';
 
 export const prerender = false;
@@ -36,6 +37,7 @@ export const PATCH: APIRoute = async (context) => {
     const project = await getProjectById(auth.db, id);
     return project ? json({ project }) : errorResponse(500, '项目保存后读取失败。');
   } catch (error) {
+    if (error instanceof ProjectRepositoryConflict) return json({ error: error.message, projectId: error.projectId }, 409);
     if (error instanceof Error && /UNIQUE constraint/i.test(error.message)) {
       return errorResponse(409, '相同语言和项目标识已经存在。');
     }

@@ -3,7 +3,7 @@ export function repositoryUrlKey(value: string | null | undefined): string | nul
   if (!value) return null;
   try {
     const url = new URL(value);
-    const pathname = url.pathname.replace(/\.git$/i, '').replace(/\/+$/, '').toLowerCase();
+    const pathname = url.pathname.replace(/\/+$/, '').replace(/\.git$/i, '').toLowerCase();
     return pathname ? `${url.hostname.toLowerCase()}${pathname}` : null;
   } catch {
     return null;

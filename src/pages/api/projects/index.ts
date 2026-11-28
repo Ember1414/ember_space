@@ -1,7 +1,9 @@
 import type { APIRoute } from 'astro';
 import { authorizeRead, authorizeWrite, errorResponse, json, POST_JSON_BODY_LIMIT_BYTES, readJsonObject } from '../../../lib/auth/http';
 import { canManageProjects } from '../../../lib/auth/policy';
-import { createProject, getAllProjects, parseProjectInput } from '../../../lib/projects';
+import { createProject, getAllProjects, parseProjectInput, ProjectRepositoryConflict } from '../../../lib/projects';
+import { getGitHubCatalog } from '../../../lib/github-sync';
+import { projectRepositoryOptions } from '../../../lib/project-repositories';
 
 export const prerender = false;
 
@@ -10,7 +12,8 @@ export const GET: APIRoute = async (context) => {
   if (auth instanceof Response) return auth;
   if (!canManageProjects(auth.session.user)) return errorResponse(403, '只有所有者可以管理项目。');
   try {
-    return json({ projects: await getAllProjects(auth.db, undefined, true) });
+    const [projects, catalog] = await Promise.all([getAllProjects(auth.db, undefined, true), getGitHubCatalog(auth.db)]);
+    return json({ projects, repositories: projectRepositoryOptions(projects, catalog.repositories) });
   } catch {
     return errorResponse(500, '项目列表读取失败。');
   }
@@ -29,6 +32,7 @@ export const POST: APIRoute = async (context) => {
     const project = await createProject(auth.db, parsed.value, auth.session.user.id, now);
     return json({ project }, 201);
   } catch (error) {
+    if (error instanceof ProjectRepositoryConflict) return json({ error: error.message, projectId: error.projectId }, 409);
     if (error instanceof Error && /UNIQUE constraint/i.test(error.message)) {
       return errorResponse(409, '相同语言和项目标识已经存在。');
     }

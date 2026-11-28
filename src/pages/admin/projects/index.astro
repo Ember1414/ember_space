@@ -10,12 +10,13 @@ export const prerender = false;
       <div>
         <p class="eyebrow">PROJECTS / CURATION</p>
         <h1 class="page-title">项目管理</h1>
-        <p class="admin-sub">管理项目介绍、精选状态、显示顺序和公开入口。GitHub 数据只作为同步的展示信息。</p>
+        <p class="admin-sub">直接编辑已同步仓库的本站介绍、封面、精选和排序，也可新建独立项目。修改只影响网站展示。</p>
       </div>
       <button class="button button--primary" type="button" data-new-project>新建项目</button>
     </header>
 
     <p class="admin-message" data-project-message role="status" aria-live="polite">正在验证所有者权限…</p>
+    <button class="button button--secondary" type="button" data-open-existing hidden>打开已有项目</button>
 
     <section class="card sync-panel" data-sync-panel hidden aria-labelledby="sync-heading">
       <div><h2 id="sync-heading">GitHub 展示数据</h2><p data-sync-status role="status" aria-live="polite">正在读取同步状态…</p></div>
@@ -37,6 +38,7 @@ export const prerender = false;
         <h2 id="project-form-title" data-form-title>新建项目</h2>
         <button class="button button--secondary" type="button" data-cancel hidden>取消编辑</button>
       </div>
+      <p class="admin-sub" data-form-note hidden>已填入仓库信息。首次保存后生效；取消不会创建项目。后续同步会保留你的展示设置。</p>
       <form data-project-form novalidate>
         <input type="hidden" data-field="id" />
         <input type="hidden" data-field="version" />
@@ -68,7 +70,11 @@ export const prerender = false;
       </form>
     </section>
 
-    <section class="project-list" data-project-list aria-label="项目列表"></section>
+    <div class="project-list-toolbar" data-list-toolbar hidden>
+      <label class="field"><span>展示语言</span><select data-list-lang><option value="zh">中文</option><option value="en">English</option></select></label>
+      <p class="admin-sub" data-list-count role="status" aria-live="polite"></p>
+    </div>
+    <section class="project-list" data-project-list aria-label="项目和同步仓库列表"></section>
   </div>
 </AdminLayout>
 
@@ -84,10 +90,14 @@ export const prerender = false;
     var saveButton = root.querySelector('[data-save]');
     var cancelButton = root.querySelector('[data-cancel]');
     var newButton = root.querySelector('[data-new-project]');
+    var formNote = root.querySelector('[data-form-note]');
+    var listLang = root.querySelector('[data-list-lang]');
+    var conflictButton = root.querySelector('[data-open-existing]');
     if (!formCard || !form || !list || !message || !saveButton || !cancelButton || !newButton) return;
 
     var csrfToken = '';
     var projects = [];
+    var repositories = [];
     var pageSettings = {};
     var settingsPanel = root.querySelector('[data-page-settings]');
     var settingsForm = root.querySelector('[data-page-settings-form]');
@@ -119,6 +129,7 @@ export const prerender = false;
     function setMessage(text, kind) {
       message.textContent = text || '';
       message.dataset.kind = kind || '';
+      conflictButton.hidden = true;
     }
 
     function value(name) { return fields[name] ? fields[name].value : ''; }
@@ -129,32 +140,39 @@ export const prerender = false;
     function date(value) { if (!value) return '—'; return String(value).slice(0, 10); }
 
     function resetForm() {
-      setValue('id', ''); setValue('version', ''); setValue('name', ''); setValue('slug', ''); setValue('lang', 'zh');
+      formCard.dataset.editToken = crypto.randomUUID(); formNote.hidden = true;
+      setValue('id', ''); setValue('version', ''); setValue('name', ''); setValue('slug', ''); setValue('lang', listLang.value);
       setValue('year', new Date().getFullYear()); setValue('projectType', ''); setValue('status', ''); setValue('summary', '');
       setValue('role', ''); setValue('sortOrder', 99); setValue('body', ''); setValue('cover', ''); setValue('coverAlt', '');
       setValue('repoUrl', ''); setValue('demoUrl', ''); setValue('docsUrl', ''); setValue('tags', ''); setValue('highlights', '');
       setChecked('featured', false); setChecked('visible', true);
-      formTitle.textContent = '新建项目'; saveButton.textContent = '保存项目'; cancelButton.hidden = true;
+      formTitle.textContent = '新建项目'; saveButton.textContent = '保存项目'; cancelButton.hidden = false;
       formCard.hidden = false; formCard.scrollIntoView({ block: 'start', behavior: 'smooth' });
       fields.name.focus();
     }
 
     function edit(project) {
+      formCard.dataset.editToken = crypto.randomUUID(); formNote.hidden = Boolean(project.id); conflictButton.hidden = true;
       setValue('id', project.id); setValue('version', project.version); setValue('name', project.name); setValue('slug', project.slug);
       setValue('lang', project.lang); setValue('year', project.year); setValue('projectType', project.projectType); setValue('status', project.status);
       setValue('summary', project.summary); setValue('role', project.role); setValue('sortOrder', project.sortOrder); setValue('body', project.body);
       setValue('cover', project.cover); setValue('coverAlt', project.coverAlt); setValue('repoUrl', project.repoUrl); setValue('demoUrl', project.demoUrl);
       setValue('docsUrl', project.docsUrl); setValue('tags', Array.isArray(project.tags) ? project.tags.join(', ') : ''); setValue('highlights', arrayText(project.highlights));
       setChecked('featured', project.featured); setChecked('visible', project.visible);
-      formTitle.textContent = '编辑项目'; saveButton.textContent = '保存修改'; cancelButton.hidden = false;
+      formTitle.textContent = project.id ? '编辑项目' : '编辑仓库展示'; saveButton.textContent = project.id ? '保存修改' : '保存展示设置'; cancelButton.hidden = false;
       formCard.hidden = false; formCard.scrollIntoView({ block: 'start', behavior: 'smooth' }); fields.name.focus();
     }
 
     function render() {
       list.textContent = '';
-      if (!projects.length) { var empty = document.createElement('p'); empty.className = 'project-empty'; empty.textContent = '还没有项目，请先新建一个。'; list.appendChild(empty); return; }
-      projects.forEach(function (project) {
+      var lang = listLang.value;
+      var managed = projects.filter(function (project) { return project.lang === lang; });
+      var pending = repositories.filter(function (entry) { return !entry.projectIds[lang]; });
+      root.querySelector('[data-list-count]').textContent = managed.length + ' 个已管理项目 · ' + pending.length + ' 个仓库待完善展示';
+      if (!managed.length && !pending.length) { var empty = document.createElement('p'); empty.className = 'project-empty'; empty.textContent = '暂无项目或同步仓库，可以新建项目或同步 GitHub 数据。'; list.appendChild(empty); }
+      managed.forEach(function (project) {
         var row = document.createElement('article'); row.className = 'card project-row';
+        row.dataset.projectId = project.id;
         var main = document.createElement('div'); main.className = 'project-row-main';
         var heading = document.createElement('div'); heading.className = 'project-row-heading';
         var title = document.createElement('strong'); title.textContent = project.name;
@@ -163,7 +181,7 @@ export const prerender = false;
         var meta = document.createElement('p'); meta.className = 'project-row-meta'; meta.textContent = `${project.lang === 'en' ? 'EN' : 'ZH'} · ${project.status || '未设置状态'} · ${date(project.updatedAt)}`; main.appendChild(meta);
         var summary = document.createElement('p'); summary.className = 'project-row-summary'; summary.textContent = project.summary; main.appendChild(summary);
         var actions = document.createElement('div'); actions.className = 'project-row-actions';
-        var editButton = document.createElement('button'); editButton.type = 'button'; editButton.className = 'button button--secondary'; editButton.textContent = '编辑'; editButton.addEventListener('click', function () { edit(project); });
+        var editButton = document.createElement('button'); editButton.type = 'button'; editButton.className = 'button button--secondary'; editButton.textContent = '编辑展示'; editButton.setAttribute('aria-label', '编辑展示 ' + project.name); editButton.addEventListener('click', function () { edit(project); });
         var hideButton = document.createElement('button'); hideButton.type = 'button'; hideButton.className = 'button button--secondary'; hideButton.textContent = project.visible ? '隐藏' : '已隐藏'; hideButton.disabled = !project.visible;
         hideButton.addEventListener('click', async function () {
           if (!window.confirm('确定隐藏这个项目吗？')) return;
@@ -176,17 +194,34 @@ export const prerender = false;
         });
         actions.appendChild(editButton); actions.appendChild(hideButton); row.appendChild(main); row.appendChild(actions); list.appendChild(row);
       });
+      pending.forEach(function (entry) {
+        var repo = entry.repository;
+        var row = document.createElement('article'); row.className = 'card project-row'; row.dataset.repository = repo.html_url;
+        var main = document.createElement('div'); main.className = 'project-row-main';
+        var heading = document.createElement('div'); heading.className = 'project-row-heading';
+        var title = document.createElement('strong'); title.textContent = repo.name;
+        var badge = document.createElement('span'); badge.className = 'project-badge'; badge.textContent = 'GitHub · 自动展示';
+        heading.appendChild(title); heading.appendChild(badge); main.appendChild(heading);
+        var meta = document.createElement('p'); meta.className = 'project-row-meta';
+        meta.textContent = [repo.language, repo.stargazers_count + ' stars', '更新于 ' + date(repo.pushed_at), repo.archived ? '已归档' : '', repo.fork ? 'Fork' : ''].filter(Boolean).join(' · '); main.appendChild(meta);
+        var summary = document.createElement('p'); summary.className = 'project-row-summary'; summary.textContent = repo.description || '仓库暂无简介，点击编辑展示补充项目特点。'; main.appendChild(summary);
+        var actions = document.createElement('div'); actions.className = 'project-row-actions';
+        var button = document.createElement('button'); button.type = 'button'; button.className = 'button button--secondary'; button.textContent = '编辑展示'; button.setAttribute('aria-label', '编辑展示 ' + repo.name);
+        button.addEventListener('click', function () { edit(entry.drafts[listLang.value]); });
+        actions.appendChild(button); row.appendChild(main); row.appendChild(actions); list.appendChild(row);
+      });
     }
 
     async function load() {
       var response = await fetch('/api/projects', { credentials: 'include' });
       if (!response.ok) throw new Error(response.status === 403 ? '只有所有者可以管理项目。' : '项目列表读取失败。');
-      var data = await response.json(); projects = Array.isArray(data.projects) ? data.projects : []; render();
+      var data = await response.json(); projects = Array.isArray(data.projects) ? data.projects : []; repositories = Array.isArray(data.repositories) ? data.repositories : []; render();
     }
 
     form.addEventListener('submit', async function (event) {
       event.preventDefault();
       saveButton.disabled = true; setMessage('正在保存…');
+      var editToken = formCard.dataset.editToken;
       var id = value('id');
       var payload = {
         expectedVersion: value('version') ? Number(value('version')) : undefined,
@@ -198,14 +233,27 @@ export const prerender = false;
       try {
         var response = await fetch(id ? '/api/projects/' + encodeURIComponent(id) : '/api/projects', { method: id ? 'PATCH' : 'POST', credentials: 'include', headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken }, body: JSON.stringify(payload) });
         var data = await response.json().catch(function () { return {}; });
-        if (!response.ok) throw new Error(typeof data.error === 'string' ? data.error : '保存失败，请稍后重试。');
-        await load(); resetForm(); formCard.hidden = true; setMessage(id ? '项目修改已保存。' : '项目已创建。', 'success');
+        if (!response.ok) {
+          setMessage(typeof data.error === 'string' ? data.error : '保存失败，请稍后重试。', 'error');
+          if (data.projectId) { conflictButton.dataset.projectId = data.projectId; conflictButton.hidden = false; }
+          return;
+        }
+        await load(); if (formCard.dataset.editToken === editToken) { formCard.hidden = true; newButton.focus(); } setMessage(id ? '项目修改已保存。' : '项目展示已保存，公开页面即时生效。', 'success');
       } catch (error) { setMessage(error instanceof Error ? error.message : '保存失败，请稍后重试。', 'error'); }
       finally { saveButton.disabled = false; }
     });
 
-    cancelButton.addEventListener('click', function () { formCard.hidden = true; resetForm(); formCard.hidden = true; });
+    cancelButton.addEventListener('click', function () { formCard.dataset.editToken = crypto.randomUUID(); formCard.hidden = true; newButton.focus(); });
     newButton.addEventListener('click', resetForm);
+    listLang.addEventListener('change', render);
+    conflictButton.addEventListener('click', async function () {
+      try {
+        await load();
+        var existing = projects.find(function (project) { return project.id === conflictButton.dataset.projectId; });
+        if (existing) { edit(existing); setMessage('已打开已有项目。'); }
+      } catch (error) { setMessage('已有项目读取失败，请刷新后重试。', 'error'); }
+    });
+    root.addEventListener('ember:repositories-synced', function () { load().catch(function () { setMessage('同步完成，列表刷新失败，请刷新页面。', 'error'); }); });
 
     (async function init() {
       try {
@@ -215,11 +263,12 @@ export const prerender = false;
         csrfToken = typeof me.csrfToken === 'string' ? me.csrfToken : '';
         if (me.user && me.user.role !== 'owner') { setMessage('只有所有者可以管理项目。', 'error'); newButton.hidden = true; return; }
         await load();
+        root.querySelector('[data-list-toolbar]').hidden = false;
         var settingsResponse = await fetch('/api/projects/settings', { credentials: 'include' });
         if (!settingsResponse.ok) throw new Error('页面设置读取失败。');
         pageSettings = await settingsResponse.json();
         showPageSettings(); settingsPanel.hidden = false;
-        setMessage('已加载项目列表。');
+        setMessage('已加载项目和同步仓库。点击“编辑展示”即可管理本站内容。');
       } catch (error) { setMessage(error instanceof Error ? error.message : '项目列表读取失败，请刷新重试。', 'error'); }
     })();
   })();
@@ -266,6 +315,7 @@ export const prerender = false;
       const data = await response.json() as { status?: SyncStatus; error?: string };
       if (!response.ok || !data.status) throw new Error(data.error || '同步失败，请稍后重试。');
       showSyncStatus(data.status);
+      document.querySelector('[data-project-admin]')?.dispatchEvent(new Event('ember:repositories-synced'));
     } catch (error) { if (statusText) statusText.textContent = error instanceof Error ? error.message : '同步失败。'; }
     finally { syncButton.disabled = false; }
   });
@@ -275,7 +325,7 @@ export const prerender = false;
   coverInput?.addEventListener('change', async () => {
     const original = coverInput.files?.[0];
     if (!original) return;
-    const projectId = document.querySelector<HTMLInputElement>('[data-field="id"]')?.value;
+    const editToken = document.querySelector<HTMLElement>('[data-project-form-card]')?.dataset.editToken;
     coverInput.disabled = true;
     const saveButton = document.querySelector<HTMLButtonElement>('[data-save]');
     if (saveButton) saveButton.disabled = true;
@@ -287,7 +337,7 @@ export const prerender = false;
       const response = await fetch('/api/projects/cover', { method: 'POST', credentials: 'include', headers: { 'x-csrf-token': await csrf() }, body: data });
       const result = await response.json() as { url?: string; error?: string };
       if (!response.ok || !result.url) throw new Error(result.error || '上传失败。');
-      if (document.querySelector<HTMLInputElement>('[data-field="id"]')?.value !== projectId) throw new Error('已切换项目，请为当前项目重新选择封面。');
+      if (document.querySelector<HTMLElement>('[data-project-form-card]')?.dataset.editToken !== editToken) throw new Error('已切换项目，请为当前项目重新选择封面。');
       const cover = document.querySelector<HTMLInputElement>('[data-field="cover"]');
       const alt = document.querySelector<HTMLInputElement>('[data-field="coverAlt"]');
       if (cover) cover.value = result.url;
@@ -326,6 +376,9 @@ export const prerender = false;
   .check-row { display: flex; flex-wrap: wrap; gap: 18px; }
   .check-label { display: inline-flex; align-items: center; gap: 8px; color: var(--text-soft); font-weight: 700; }
   .project-list { display: grid; gap: 12px; }
+  .project-list-toolbar { display: flex; align-items: end; flex-wrap: wrap; gap: 16px; }
+  .project-list-toolbar .field { min-width: 150px; }
+  .project-list-toolbar .admin-sub { margin: 0; }
   .project-empty { margin: 0; color: var(--text-muted); }
   .project-list :global(.project-row) { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 18px 20px; }
   .project-list :global(.project-row-main) { display: grid; min-width: 0; gap: 4px; }

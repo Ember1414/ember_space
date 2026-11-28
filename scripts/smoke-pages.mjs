@@ -556,6 +556,50 @@ async function runSmoke(baseUrl, fixture, maintenanceUrl, runtimeDirectory, stat
     expectStatus(await request(baseUrl, `/api/images/${saved.data.key}`, { method: 'DELETE', cookie: owner.cookie, csrf: owner.csrf }), 200, 'temporary cover cleanup');
   });
 
+  await check('synced repositories can be curated once per language without changing GitHub data', async () => {
+    const catalog = await request(baseUrl, '/api/projects', { cookie: owner.cookie });
+    expectStatus(catalog, 200, 'owner repository management catalog');
+    const option = catalog.data.repositories.find((entry) => entry.repository.name === fixture.snapshotRepoName);
+    assert.ok(option, 'Synced repository is missing from the admin catalog.');
+    assert.deepEqual(option.projectIds, {});
+    const existing = catalog.data.repositories.find((entry) => entry.repository.name === 'ember_space');
+    assert.equal(existing.projectIds.zh, 'project-ember-space', 'Imported project must open its existing record.');
+    const draft = { ...option.drafts.zh, slug: `${fixture.projectSlug}-repository`, summary: 'Owner-curated repository introduction' };
+    expectStatus(await request(baseUrl, '/api/projects', { method: 'POST', cookie: editor.cookie, csrf: editor.csrf, json: draft }), 403, 'editor cannot curate a repository');
+    expectStatus(await request(baseUrl, '/api/projects', { method: 'POST', cookie: owner.cookie, json: draft }), 403, 'repository creation CSRF guard');
+    const outcomes = await Promise.all([
+      request(baseUrl, '/api/projects', { method: 'POST', cookie: owner.cookie, csrf: owner.csrf, json: draft }),
+      request(baseUrl, '/api/projects', { method: 'POST', cookie: owner.cookie, csrf: owner.csrf,
+        json: { ...draft, slug: `${fixture.projectSlug}-duplicate`, repoUrl: draft.repoUrl.toUpperCase() + '.git/' } }),
+    ]);
+    assert.deepEqual(outcomes.map((outcome) => outcome.response.status).sort(), [201, 409]);
+    const saved = outcomes.find((outcome) => outcome.response.status === 201).data.project;
+    const conflict = outcomes.find((outcome) => outcome.response.status === 409);
+    assert.equal(conflict.data.projectId, saved.id, 'Concurrent creation must point to the existing record.');
+    const updated = await request(baseUrl, '/api/projects', { cookie: owner.cookie });
+    const managed = updated.data.repositories.find((entry) => entry.repository.name === fixture.snapshotRepoName);
+    assert.equal(managed.projectIds.zh, saved.id);
+    assert.equal(managed.repository.description, 'Runtime snapshot smoke fixture', 'Curating must preserve the original GitHub snapshot.');
+    const page = await request(baseUrl, '/projects/');
+    assert.ok(page.text.includes('Owner-curated repository introduction'), 'Curated summary must appear immediately.');
+    assert.equal(page.text.split('>Runtime snapshot smoke fixture<').length, 1, 'The repository must not also appear as an automatic card.');
+    const english = await request(baseUrl, '/api/projects', { method: 'POST', cookie: owner.cookie, csrf: owner.csrf,
+      json: { ...managed.drafts.en, slug: `${fixture.projectSlug}-repository`, visible: false } });
+    expectStatus(english, 201, 'same repository in a second language');
+    const moveConflict = await request(baseUrl, `/api/projects/${english.data.project.id}`, { method: 'PATCH', cookie: owner.cookie, csrf: owner.csrf,
+      json: { lang: 'zh', expectedVersion: 1 } });
+    expectStatus(moveConflict, 409, 'changing language cannot create a duplicate association');
+    assert.equal(moveConflict.data.projectId, saved.id);
+    expectStatus(await request(baseUrl, `/api/projects/${saved.id}`, { method: 'DELETE', cookie: owner.cookie, csrf: owner.csrf,
+      json: { expectedVersion: saved.version } }), 200, 'hide curated repository');
+    const hidden = await request(baseUrl, '/api/projects', { cookie: owner.cookie });
+    assert.equal(hidden.data.repositories.find((entry) => entry.repository.name === fixture.snapshotRepoName).projectIds.zh, saved.id);
+    for (const path of ['/projects/', '/en/projects/']) {
+      const publicPage = await request(baseUrl, path);
+      assert.ok(!publicPage.text.toLowerCase().includes(draft.repoUrl.toLowerCase()), 'Hidden curated repository revived as an automatic card.');
+    }
+  });
+
   await check('editor cannot use owner-only member or invitation APIs', async () => {
     const members = await request(baseUrl, '/api/members', { cookie: editor.cookie });
     expectStatus(members, 403, 'editor member listing');
@@ -1073,6 +1117,7 @@ DELETE FROM sessions WHERE user_id IN (
 );
 DELETE FROM posts WHERE slug IN (${sqlString(fixture.editorPostSlug)}, ${sqlString(fixture.ownerPostSlug)}, ${sqlString(`editor-temp-${fixture.runId}`)});
 DELETE FROM projects WHERE slug = ${sqlString(fixture.projectSlug)};
+DELETE FROM projects WHERE slug IN (${sqlString(`${fixture.projectSlug}-repository`)}, ${sqlString(`${fixture.projectSlug}-duplicate`)});
 DELETE FROM links WHERE title = ${sqlString(fixture.linkTitle)};
 DELETE FROM invites
 WHERE invited_email IN (${sqlString(fixture.editorEmail)}, ${sqlString(fixture.unauthorizedInviteEmail)})
