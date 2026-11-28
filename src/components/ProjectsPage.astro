@@ -6,7 +6,8 @@ import { t, type Lang } from '../i18n/ui';
 import { getCachedGitHubRepos, repositoryUrlKey, type Repo } from '../lib/github';
 import { getCachedContributions } from '../lib/contributions';
 import { getAllProjects, projectFromCollection, type ProjectRecord } from '../lib/projects';
-import { runtimeEnv } from '../lib/db';
+import { allowsStaticPostFallback, runtimeEnv } from '../lib/db';
+import { getProjectPageSettings } from '../lib/project-settings';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import ProjectCard from './ProjectCard.astro';
 import RepoCard from './RepoCard.astro';
@@ -18,25 +19,42 @@ const isZh = lang === 'zh';
 const base = isZh ? '' : '/en';
 const collectionProjects = (await getCollection('projects', ({ data }) => data.lang === lang))
   .sort((a, b) => a.data.order - b.data.order || b.data.year - a.data.year);
-const db = runtimeEnv(Astro.locals)?.DB;
-const projects: ProjectRecord[] = db
-  ? await getAllProjects(db, lang)
-  : collectionProjects.map(projectFromCollection);
+const env = runtimeEnv(Astro.locals);
+const db = env.DB;
+let unavailable = !db && !allowsStaticPostFallback(env);
+let allProjects: ProjectRecord[] = [];
+try { allProjects = db ? await getAllProjects(db, lang, true) : allowsStaticPostFallback(env) ? collectionProjects.map(projectFromCollection) : []; }
+catch { unavailable = true; }
+if (unavailable) { Astro.response.status = 503; Astro.response.headers.set('Cache-Control', 'no-store'); }
+const projects = allProjects.filter((project) => project.visible);
+const settings = await getProjectPageSettings(db, lang).catch(() => ({ title: t(lang, 'projects.title'), intro: t(lang, 'projects.subtitle') }));
 const repos = getCachedGitHubRepos();
+const query = Astro.url.searchParams.get('q')?.trim().slice(0, 100).toLocaleLowerCase() ?? '';
+const language = Astro.url.searchParams.get('language') ?? '';
+const status = Astro.url.searchParams.get('status') ?? '';
+const hasDemo = Astro.url.searchParams.get('demo') === '1';
+const languages = [...new Set(repos.map((repo) => repo.language).filter((value): value is string => Boolean(value)))].sort();
+const statuses = [...new Set(projects.map((project) => project.status).filter(Boolean))].sort();
 
 // 精选项目（内容库策划）永远排在自动同步的 GitHub 仓库之前；同一仓库不重复出现
 const repoByKey = new Map(repos.map((repo) => [repositoryUrlKey(repo.html_url) ?? '', repo] as const));
 const curated: { project: ProjectRecord; repo: Repo | null }[] = projects.map((project) => ({
   project,
   repo: repoByKey.get(repositoryUrlKey(project.repoUrl) ?? '') ?? null,
-}));
+})).filter(({ project, repo }) => (!query || `${project.name} ${project.summary} ${project.tags.join(' ')}`.toLocaleLowerCase().includes(query))
+  && (!language || repo?.language === language || project.tags.includes(language))
+  && (!status || project.status === status) && (!hasDemo || Boolean(project.demoUrl)));
 const curatedRepoKeys = new Set(
-  curated.flatMap(({ repo }) => {
-    const key = repo ? repositoryUrlKey(repo.html_url) : null;
+  allProjects.flatMap((project) => {
+    const key = repositoryUrlKey(project.repoUrl);
     return key ? [key] : [];
   }),
 );
-const uncuratedRepos = repos.filter((repo) => !curatedRepoKeys.has(repositoryUrlKey(repo.html_url) ?? ''));
+const uncuratedRepos = repos.filter((repo) => !curatedRepoKeys.has(repositoryUrlKey(repo.html_url) ?? '')
+  && (!language || repo.language === language) && !status && (!hasDemo || Boolean(repo.homepage))
+  && (!query || `${repo.name} ${repo.description ?? ''} ${repo.language ?? ''}`.toLocaleLowerCase().includes(query)));
+const featuredProjects = curated.filter(({ project }) => project.featured);
+const otherProjects = curated.filter(({ project }) => !project.featured);
 
 const labels = isZh
   ? {
@@ -66,8 +84,8 @@ const contributions = getCachedContributions();
 
 <BaseLayout
   lang={lang}
-  title={t(lang, 'projects.title')}
-  description={t(lang, 'projects.subtitle')}
+  title={settings.title}
+  description={settings.intro}
   canonicalPath={`${base}/projects/`}
   alternatePath={isZh ? '/en/projects/' : '/projects/'}
 >
@@ -75,9 +93,18 @@ const contributions = getCachedContributions();
     <div data-pagefind-filter="type:projects" data-pagefind-meta="type:projects">
       <header class="page-intro anim">
         <p class="eyebrow">{labels.eyebrow}</p>
-        <h1 class="page-title">{t(lang, 'projects.title')}</h1>
-        <p class="page-sub">{t(lang, 'projects.subtitle')}</p>
+        <h1 class="page-title">{settings.title}</h1>
+        <p class="page-sub">{settings.intro}</p>
       </header>
+
+      <form class="project-filters" method="get" action={`${base}/projects/`} role="search" aria-label={isZh ? '筛选项目' : 'Filter projects'}>
+        <label class="project-query"><span>{isZh ? '搜索' : 'Search'}</span><input type="search" name="q" maxlength="100" value={query} placeholder={isZh ? '名称、简介、技术栈…' : 'Name, description, stack…'} /></label>
+        <label><span>{isZh ? '语言' : 'Language'}</span><select name="language"><option value="">{isZh ? '全部语言' : 'All languages'}</option>{languages.map((key) => <option value={key} selected={language === key}>{key}</option>)}</select></label>
+        <label><span>{isZh ? '状态' : 'Status'}</span><select name="status"><option value="">{isZh ? '全部状态' : 'All statuses'}</option>{statuses.map((key) => <option value={key} selected={status === key}>{key}</option>)}</select></label>
+        <label class="project-demo"><input type="checkbox" name="demo" value="1" checked={hasDemo} />{isZh ? '有在线演示' : 'Has a demo'}</label>
+        <button class="button button--primary" type="submit">{isZh ? '筛选' : 'Filter'}</button><a href={`${base}/projects/`}>{isZh ? '重置' : 'Reset'}</a>
+      </form>
+      {unavailable && <p role="status" class="catalog-unavailable">{isZh ? '项目介绍暂时无法读取，以下保留最近的 GitHub 仓库快照。' : 'Project details are temporarily unavailable. The latest GitHub snapshot is shown below.'}</p>}
 
       {contributions && (
         <section class="contributions anim" aria-label={labels.contributions}>
@@ -113,13 +140,13 @@ const contributions = getCachedContributions();
         </section>
       )}
 
-      {curated.length > 0 && (
+      {featuredProjects.length > 0 && (
         <section class="projects-section anim" aria-labelledby={`featured-projects-${lang}`}>
           <header class="section-head">
             <h2 id={`featured-projects-${lang}`}>{t(lang, 'projects.featured')}</h2>
           </header>
-          <div class="project-grid">
-            {curated.map(({ project, repo }) => (
+          <div class="project-grid project-grid--featured">
+            {featuredProjects.map(({ project, repo }) => (
               <ProjectCard
                 project={project}
                 lang={lang}
@@ -130,6 +157,11 @@ const contributions = getCachedContributions();
           </div>
         </section>
       )}
+
+      {otherProjects.length > 0 && <section class="projects-section anim" aria-labelledby={`other-projects-${lang}`}>
+        <header class="section-head"><h2 id={`other-projects-${lang}`}>{isZh ? '更多作品' : 'More projects'}</h2></header>
+        <div class="project-grid">{otherProjects.map(({ project, repo }) => <ProjectCard project={project} lang={lang} updatedAt={repo?.pushed_at} stars={repo?.stargazers_count} />)}</div>
+      </section>}
 
       {uncuratedRepos.length > 0 && (
         <section class="projects-section anim" aria-labelledby={`repo-list-${lang}`}>
@@ -155,6 +187,15 @@ const contributions = getCachedContributions();
 
 <style>
   .projects-page { width: 100%; }
+  .project-filters { display: flex; flex-wrap: wrap; gap: 14px; align-items: end; padding: 20px; margin-top: 32px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+  .project-filters label { display: grid; gap: 7px; font-size: 0.8rem; color: var(--text-muted); }
+  .project-filters input[type='search'], .project-filters select { width: 100%; min-height: 44px; padding: 10px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--text); font: inherit; }
+  .project-query { flex: 1 1 200px; }
+  .project-filters .project-demo { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+  .project-filters > a { display: inline-flex; align-items: center; min-height: 44px; font-size: 0.85rem; }
+  .catalog-unavailable { padding: 20px; background: var(--surface-soft); }
+  .project-grid--featured { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  @media (max-width: 760px) { .project-grid--featured { grid-template-columns: 1fr; } .project-filters label { flex: 1 1 40%; } }
   .projects-section + .projects-section { margin-top: 56px; }
   .section-head .eyebrow { display: flex; align-items: center; gap: 7px; margin-bottom: 0.45rem; }
   .github-link { display: inline-flex; min-height: 44px; align-items: center; gap: 7px; font-weight: 700; }

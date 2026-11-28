@@ -25,9 +25,12 @@ export const POST: APIRoute = async (context) => {
     const now = new Date().toISOString();
     const id = crypto.randomUUID();
     await auth.db.prepare(
-      'INSERT INTO links (id, title, url, description, category, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    ).bind(id, parsed.value.title, parsed.value.url, parsed.value.description, parsed.value.category, now, now).run();
-    return json({ id, link: { id, ...parsed.value, createdAt: now, updatedAt: now } }, 201);
+      `INSERT INTO links (id, title, url, description, category, icon_url, link_type, tags,
+       featured, sort_order, visible, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(id, parsed.value.title, parsed.value.url, parsed.value.description, parsed.value.category,
+      parsed.value.iconUrl, parsed.value.linkType, JSON.stringify(parsed.value.tags), parsed.value.featured ? 1 : 0,
+      parsed.value.sortOrder, parsed.value.visible ? 1 : 0, parsed.value.status, now, now).run();
+    return json({ id, link: { id, ...parsed.value, lastCheckedAt: null, lastCheckStatus: null, createdAt: now, updatedAt: now } }, 201);
   } catch {
     return errorResponse(500, '保存失败，请稍后重试。');
   }

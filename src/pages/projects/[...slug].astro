@@ -3,26 +3,31 @@ import { getCollection } from 'astro:content';
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import ProjectPage from '../../templates/ProjectPage.astro';
 import DbProjectPage from '../../templates/DbProjectPage.astro';
-import { runtimeEnv } from '../../lib/db';
+import PublicContentUnavailable from '../../components/PublicContentUnavailable.astro';
+import { allowsStaticPostFallback, runtimeEnv } from '../../lib/db';
 import { getPublicProjectBySlug } from '../../lib/projects';
 
 export const prerender = false;
 
 const slug = Astro.params.slug ?? '';
 const env = runtimeEnv(Astro.locals);
-const dbProject = env.DB ? await getPublicProjectBySlug(env.DB, slug, 'zh') : null;
-const fallbackProject = dbProject
-  ? null
-  : (await getCollection('projects', ({ data }) => data.lang === 'zh')).find((project) => project.id === slug) ?? null;
+let unavailable = !env.DB && !allowsStaticPostFallback(env);
+let dbProject: Awaited<ReturnType<typeof getPublicProjectBySlug>> = null;
+try { dbProject = env.DB ? await getPublicProjectBySlug(env.DB, slug, 'zh') : null; }
+catch { unavailable = true; }
+const fallbackProject = allowsStaticPostFallback(env)
+  ? (await getCollection('projects', ({ data }) => data.lang === 'zh')).find((project) => project.id === slug) ?? null
+  : null;
 
-if (!dbProject && !fallbackProject) return Astro.redirect('/404/', 404);
-const title = dbProject?.name ?? fallbackProject!.data.name;
-const description = dbProject?.summary ?? fallbackProject!.data.description;
+if (unavailable) { Astro.response.status = 503; Astro.response.headers.set('Cache-Control', 'no-store'); }
+if (!unavailable && !dbProject && !fallbackProject) return Astro.redirect('/404/', 404);
+const title = dbProject?.name ?? fallbackProject?.data.name;
+const description = dbProject?.summary ?? fallbackProject?.data.description;
 const image = dbProject ? dbProject.cover ?? undefined : fallbackProject?.data.image?.src;
 ---
 
-<BaseLayout lang="zh" title={title} description={description} canonicalPath={`/projects/${slug}/`} image={image}>
+{unavailable ? <PublicContentUnavailable lang="zh" canonicalPath={`/projects/${slug}/`} /> : <BaseLayout lang="zh" title={title} description={description} canonicalPath={`/projects/${slug}/`} image={image}>
   {dbProject
     ? <DbProjectPage lang="zh" project={dbProject} />
     : <ProjectPage lang="zh" project={fallbackProject!} />}
-</BaseLayout>
+</BaseLayout>}

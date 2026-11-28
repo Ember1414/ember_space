@@ -4,7 +4,7 @@ import { getCollection } from 'astro:content';
 import { ArrowRight } from 'lucide-astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 import { t, tf, type Lang } from '../i18n/ui';
-import { getGitHubRepos } from '../lib/github';
+import { getCachedGitHubRepos } from '../lib/github';
 import { projectFromCollection } from '../lib/projects';
 import Hero from './Hero.astro';
 import PostCard from './PostCard.astro';
@@ -30,7 +30,7 @@ const featuredPost = posts.find(({ data }) => data.featured) ?? posts[0];
 const featuredProject = projects.find((project) => project.featured) ?? projects[0];
 const latestPosts = posts.filter(({ id }) => id !== featuredPost?.id).slice(0, 4);
 const featuredRepoUrl = featuredProject?.repoUrl?.replace(/\/$/, '').toLowerCase();
-const repos = (await getGitHubRepos())
+const repos = getCachedGitHubRepos()
   .filter(({ html_url }) => html_url.replace(/\/$/, '').toLowerCase() !== featuredRepoUrl)
   .slice(0, 4);
 

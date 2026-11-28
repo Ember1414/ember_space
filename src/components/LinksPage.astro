@@ -1,23 +1,35 @@
 ---
-import { ExternalLink } from 'lucide-astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
+import LinkCard from './LinkCard.astro';
 import { t, type Lang } from '../i18n/ui';
 import { runtimeEnv } from '../lib/db';
-import { getAllLinks, LINK_CATEGORIES } from '../lib/links';
+import { getAllLinks, LINK_CATEGORIES, LINK_TYPES } from '../lib/links';
 
 interface Props { lang: Lang }
 const { lang } = Astro.props;
 const base = lang === 'en' ? '/en' : '';
 
-const links = await getAllLinks(runtimeEnv(Astro.locals)?.DB ?? null);
-const byCategory = new Map(LINK_CATEGORIES.map((category) => [category, links.filter((link) => link.category === category)] as const));
-const domain = (url: string) => {
-  try {
-    return new URL(url).hostname.replace(/^www\./, '');
-  } catch {
-    return url;
-  }
-};
+const zh = lang === 'zh';
+let unavailable = false;
+let links: Awaited<ReturnType<typeof getAllLinks>> = [];
+try { links = await getAllLinks(runtimeEnv(Astro.locals)?.DB ?? null, true); }
+catch { unavailable = true; Astro.response.status = 503; }
+const query = Astro.url.searchParams.get('q')?.trim().slice(0, 100) ?? '';
+const category = Astro.url.searchParams.get('category') ?? '';
+const type = Astro.url.searchParams.get('type') ?? '';
+const tag = Astro.url.searchParams.get('tag') ?? '';
+const featured = Astro.url.searchParams.get('featured') === '1';
+const tags = [...new Set(links.flatMap((link) => link.tags))].sort((a, b) => a.localeCompare(b, lang));
+const filtered = links.filter((link) => (!category || link.category === category)
+  && (!type || link.linkType === type) && (!tag || link.tags.includes(tag)) && (!featured || link.featured)
+  && (!query || `${link.title} ${link.description} ${link.url} ${link.tags.join(' ')}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())));
+const byCategory = new Map(LINK_CATEGORIES.map((key) => [key, filtered.filter((link) => link.category === key)] as const));
+const typeLabels = zh
+  ? { website: '网站', tool: '工具', article: '文章', resource: '资料', project: '作品' }
+  : { website: 'Website', tool: 'Tool', article: 'Article', resource: 'Resource', project: 'Project' };
+const categoryIntros = zh
+  ? { mine: '从想法到可以使用的作品。', favorite: '值得反复打开的网站与工具。', resource: '随时可查阅的文章、文档与学习资料。' }
+  : { mine: 'Ideas brought to life.', favorite: 'Sites and tools worth returning to.', resource: 'Articles, docs and references to keep close.' };
 ---
 
 <BaseLayout
@@ -34,8 +46,20 @@ const domain = (url: string) => {
       <p class="page-sub">{t(lang, 'links.subtitle')}</p>
     </header>
 
-    {links.length === 0 ? (
-      <div class="empty-state"><p>{t(lang, 'links.empty')}</p></div>
+    <form class="links-filters" method="get" action={`${base}/links/`} role="search" aria-label={zh ? '筛选网摘' : 'Filter links'}>
+      <label class="links-query"><span>{zh ? '搜索' : 'Search'}</span><input type="search" name="q" maxlength="100" value={query} placeholder={zh ? '标题、简介、域名…' : 'Title, description, domain…'} /></label>
+      <label><span>{zh ? '分类' : 'Category'}</span><select name="category"><option value="">{zh ? '全部分类' : 'All categories'}</option>{LINK_CATEGORIES.map((key) => <option value={key} selected={category === key}>{t(lang, `links.cat.${key}`)} ({links.filter((link) => link.category === key).length})</option>)}</select></label>
+      <label><span>{zh ? '类型' : 'Type'}</span><select name="type"><option value="">{zh ? '全部类型' : 'All types'}</option>{LINK_TYPES.map((key) => <option value={key} selected={type === key}>{typeLabels[key]}</option>)}</select></label>
+      <label><span>{zh ? '标签' : 'Tag'}</span><select name="tag"><option value="">{zh ? '全部标签' : 'All tags'}</option>{tags.map((key) => <option value={key} selected={tag === key}>{key}</option>)}</select></label>
+      <label class="links-picks"><input type="checkbox" name="featured" value="1" checked={featured} /><span>{zh ? '只看精选' : 'Picks only'}</span></label>
+      <button class="button button--primary" type="submit">{zh ? '筛选' : 'Filter'}</button>
+      <a class="links-reset" href={`${base}/links/`}>{zh ? '重置' : 'Reset'}</a>
+    </form>
+    <p class="links-count" role="status">{zh ? `共 ${filtered.length} 条网摘` : `${filtered.length} links`}</p>
+    {unavailable ? (
+      <div class="empty-state"><p>{zh ? '网摘暂时无法读取，请稍后重试。' : 'Links are temporarily unavailable. Please try again later.'}</p></div>
+    ) : filtered.length === 0 ? (
+      <div class="empty-state"><p>{links.length ? (zh ? '没有匹配的网摘，请调整筛选条件。' : 'No links match these filters.') : t(lang, 'links.empty')}</p></div>
     ) : (
       LINK_CATEGORIES.map((category) => {
         const items = byCategory.get(category) ?? [];
@@ -43,18 +67,12 @@ const domain = (url: string) => {
         return (
           <section class="links-section anim" aria-labelledby={`links-${category}-${lang}`}>
             <header class="section-head">
-              <h2 id={`links-${category}-${lang}`}>{t(lang, `links.cat.${category}`)}</h2>
+              <div><h2 id={`links-${category}-${lang}`}>{t(lang, `links.cat.${category}`)} <span class="category-count">{items.length}</span></h2><p>{categoryIntros[category]}</p></div>
             </header>
-            <ul class="link-list" role="list">
+            <ul class:list={['link-list', `link-list--${category}`]} role="list">
               {items.map((link) => (
                 <li>
-                  <a class="card link-card" href={link.url} target="_blank" rel="noopener noreferrer">
-                    <span class="link-card-main">
-                      <strong>{link.title}</strong>
-                      {link.description && <span class="link-card-desc">{link.description}</span>}
-                    </span>
-                    <span class="link-card-domain">{domain(link.url)}<ExternalLink size={14} stroke-width={1.8} aria-hidden="true" /></span>
-                  </a>
+                  <LinkCard link={link} lang={lang} />
                 </li>
               ))}
             </ul>
@@ -67,15 +85,20 @@ const domain = (url: string) => {
 
 <style>
   .links-page { width: 100%; }
-  .links-section + .links-section { margin-top: 48px; }
-  .link-list { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
-  .link-card { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 20px; text-decoration: none; }
-  .link-card-main { display: grid; gap: 4px; min-width: 0; }
-  .link-card-main strong { font-size: 1rem; }
-  .link-card-desc { color: var(--text-muted); font-size: 0.85rem; line-height: 1.6; }
-  .link-card-domain { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; color: var(--text-muted); font-family: var(--font-mono); font-size: 0.75rem; }
-  .link-card:hover .link-card-domain { color: var(--accent); }
-  @media (max-width: 560px) {
-    .link-card { align-items: flex-start; flex-direction: column; gap: 8px; }
-  }
+  .links-section + .links-section { margin-top: 56px; }
+  .link-list { display: grid; gap: 16px; margin: 0; padding: 0; list-style: none; }
+  .link-list li { min-width: 0; }
+  .link-list--mine, .link-list--favorite { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .link-list--resource { gap: 0; }
+  .section-head p { margin: 8px 0 0; color: var(--text-muted); }
+  .category-count { vertical-align: middle; margin-left: 8px; padding: 3px 9px; border: 1px solid var(--border); border-radius: 99px; color: var(--text-muted); font: 0.75rem var(--font-mono); }
+  .links-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 14px; margin-top: 32px; padding: 20px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+  .links-filters label { display: grid; gap: 7px; min-width: 110px; font-size: 0.8rem; color: var(--text-muted); }
+  .links-query { flex: 1 1 220px; }
+  .links-filters input[type='search'], .links-filters select { width: 100%; min-height: 44px; padding: 10px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--text); font: inherit; }
+  .links-filters .links-picks { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+  .links-reset { display: inline-flex; align-items: center; min-height: 44px; font-size: 0.85rem; }
+  .links-count { margin-block: 20px 32px; font-size: 0.85rem; color: var(--text-muted); }
+  @media (min-width: 1200px) { .link-list--favorite { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 760px) { .link-list--mine, .link-list--favorite { grid-template-columns: 1fr; } .links-filters { gap: 10px; padding: 16px; } .links-filters label { flex: 1 1 40%; } }
 </style>

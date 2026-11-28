@@ -29,7 +29,7 @@ export const PATCH: APIRoute = async (context) => {
     if (!body) return errorResponse(400, '请求格式无效。');
     const expectedVersion = parseExpectedProjectVersion(body.expectedVersion);
     if (!expectedVersion.ok) return errorResponse(409, expectedVersion.error);
-    const parsed = parseProjectInput(body);
+    const parsed = parseProjectInput({ ...existing, ...body });
     if (!parsed.ok) return errorResponse(400, parsed.error);
     const updated = await updateProject(auth.db, id, parsed.value, expectedVersion.value, new Date().toISOString());
     if (!updated) return errorResponse(409, '项目已经被其他窗口修改，请刷新后重试。');

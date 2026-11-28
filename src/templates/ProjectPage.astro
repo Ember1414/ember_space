@@ -3,7 +3,7 @@ import { Image } from 'astro:assets';
 import { render, type CollectionEntry } from 'astro:content';
 import { ArrowLeft, ArrowUpRight, Github } from 'lucide-astro';
 import { t, type Lang } from '../i18n/ui';
-import { formatRepositoryDate, getGitHubRepos, repositoryUrlKey } from '../lib/github';
+import { formatRepositoryDate, getCachedGitHubRepos, repositoryUrlKey } from '../lib/github';
 
 interface Props {
   project: CollectionEntry<'projects'>;
@@ -16,7 +16,7 @@ const data = project.data;
 const base = lang === 'en' ? '/en' : '';
 const repositoryKey = repositoryUrlKey(data.repo);
 const repository = repositoryKey
-  ? (await getGitHubRepos()).find((repo) => repositoryUrlKey(repo.html_url) === repositoryKey)
+  ? getCachedGitHubRepos().find((repo) => repositoryUrlKey(repo.html_url) === repositoryKey)
   : undefined;
 const updatedDate = formatRepositoryDate(repository?.pushed_at);
 ---

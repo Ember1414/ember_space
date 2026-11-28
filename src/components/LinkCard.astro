@@ -1,0 +1,67 @@
+---
+import { ArrowUpRight } from 'lucide-astro';
+import type { LinkRecord } from '../lib/links';
+import type { Lang } from '../i18n/ui';
+
+interface Props { link: LinkRecord; lang: Lang; }
+const { link, lang } = Astro.props;
+const zh = lang === 'zh';
+const domain = new URL(link.url).hostname.replace(/^www\./, '');
+const hue = [...domain].reduce((value, char) => (value * 31 + char.charCodeAt(0)) % 360, 0);
+const types = zh
+  ? { website: '网站', tool: '工具', article: '文章', resource: '资料', project: '作品' }
+  : { website: 'Website', tool: 'Tool', article: 'Article', resource: 'Resource', project: 'Project' };
+---
+
+<article class:list={['card', 'link-card', `link-card--${link.category}`, { 'link-card--featured': link.featured }]}>
+  <span class="link-icon" style={`--icon-hue:${hue}`} aria-hidden="true">
+    <span>{domain.slice(0, 2).toUpperCase()}</span>
+    {link.iconUrl && <img src={link.iconUrl} alt="" width="48" height="48" loading="lazy" decoding="async" referrerpolicy="no-referrer" />}
+  </span>
+  <div class="link-content">
+    <div class="link-meta"><span>{types[link.linkType]}</span>{link.featured && <span class="link-pick">{zh ? '精选' : 'Pick'}</span>}{link.status === 'broken' && <span class="link-broken">{zh ? '可能失效' : 'May be unavailable'}</span>}</div>
+    <h3><a href={link.url} target="_blank" rel="noopener noreferrer">{link.title}<ArrowUpRight size={18} aria-hidden="true" /><span class="sr-only">{zh ? '（新窗口打开）' : ' (opens in a new tab)'}</span></a></h3>
+    {link.description && <p class="link-description">{link.description}</p>}
+    {link.description.length > 140 && <details class="link-description-full"><summary>{zh ? '完整说明' : 'Full description'}</summary><p>{link.description}</p></details>}
+    <div class="link-foot"><span class="link-domain">{domain}</span>{link.tags.length > 0 && <ul class="link-tags" aria-label={zh ? '标签' : 'Tags'}>{link.tags.map((tag) => <li>{tag}</li>)}</ul>}</div>
+  </div>
+</article>
+
+<style>
+  .link-card { display: flex; gap: 18px; height: 100%; padding: 24px; }
+  .link-icon { position: relative; display: grid; place-items: center; flex: 0 0 48px; width: 48px; height: 48px; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: hsl(var(--icon-hue) 30% 90%); color: hsl(var(--icon-hue) 40% 27%); font: 700 0.9rem var(--font-mono); }
+  .link-icon img { position: absolute; inset: 0; object-fit: contain; background: var(--surface); }
+  .link-content { flex: 1; min-width: 0; }
+  .link-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--text-muted); font-size: 0.75rem; }
+  .link-pick { color: var(--accent-strong); font-weight: 700; }
+  .link-broken { color: var(--text-soft); border-bottom: 1px dashed var(--text-muted); }
+  h3 { margin: 8px 0 10px; font-size: 1.1rem; line-height: 1.45; overflow-wrap: anywhere; }
+  h3 a { display: inline; text-decoration: none; }
+  h3 svg { display: inline; margin-left: 6px; vertical-align: -3px; color: var(--text-muted); }
+  .link-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin: 0; color: var(--text-soft); font-size: 0.94rem; line-height: 1.75; overflow-wrap: anywhere; }
+  .link-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 18px; }
+  .link-domain { min-width: 0; color: var(--text-muted); font: 0.75rem var(--font-mono); overflow-wrap: anywhere; }
+  .link-tags { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 0; }
+  .link-tags li { padding: 2px 7px; border-radius: 4px; background: var(--surface-soft); color: var(--text-muted); font-size: 0.75rem; }
+  .link-card--mine { padding: clamp(24px, 4vw, 36px); background: linear-gradient(130deg, color-mix(in srgb, var(--accent) 7%, transparent), transparent 70%), var(--surface); }
+  .link-card--mine h3 { font-size: 1.45rem; }
+  .link-card--featured { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
+  .link-card--resource { padding: 20px 0; border-width: 0 0 1px; border-radius: 0; box-shadow: none; background: transparent; }
+  .link-card--resource .link-icon { flex-basis: 36px; width: 36px; height: 36px; border-radius: 8px; }
+  .link-card--resource .link-icon img { width: 36px; height: 36px; }
+  .link-card--resource h3 { margin-block: 4px 6px; font-size: 1rem; }
+  .link-card--resource .link-description { -webkit-line-clamp: 2; }
+  .link-card--resource .link-foot { margin-top: 10px; }
+  .link-description-full { margin-top: 8px; font-size: 0.85rem; color: var(--text-muted); }
+  summary { cursor: pointer; min-height: 28px; padding-block: 5px; }
+  .link-description-full p { line-height: 1.75; overflow-wrap: anywhere; }
+  @media (max-width: 560px) { .link-card { gap: 14px; padding: 20px; } .link-card--resource { padding-inline: 0; } }
+</style>
+
+<script>
+  document.querySelectorAll<HTMLImageElement>('.link-icon img').forEach((img) => {
+    const fallback = () => { img.hidden = true; };
+    img.addEventListener('error', fallback);
+    if (img.complete && img.naturalWidth === 0) fallback();
+  });
+</script>

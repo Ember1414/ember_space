@@ -3,6 +3,7 @@ import { ArrowUpRight, Github, Star } from 'lucide-astro';
 import type { Repo } from '../lib/github';
 import { t, type Lang } from '../i18n/ui';
 import { formatRepositoryDate } from '../lib/github';
+import { projectHue } from '../lib/project-visual';
 
 interface Props {
   repo: Repo;
@@ -13,13 +14,13 @@ const { repo, lang = 'zh' } = Astro.props;
 const updatedDate = formatRepositoryDate(repo.pushed_at);
 ---
 
-<article class="card project-card repo-card">
+<article class="card project-card repo-card" style={`--project-hue:${projectHue(repo.html_url)}`}>
   <div class="card-media repo-fallback">
     <span class="repo-date">
       <small>{lang === 'zh' ? '更新于' : 'Updated'}</small>
       {updatedDate ? <time datetime={repo.pushed_at}>{updatedDate}</time> : <span>—</span>}
     </span>
-    <span aria-hidden="true">{repo.language ?? 'OPEN SOURCE'}</span>
+    <span class="repo-language"><span class="language-dot" aria-hidden="true" />{repo.language ?? 'OPEN SOURCE'}</span>
   </div>
   <div class="card-body">
     <div class="project-kicker">
@@ -51,12 +52,15 @@ const updatedDate = formatRepositoryDate(repo.pushed_at);
     background:
       linear-gradient(90deg, transparent 49.8%, color-mix(in srgb, var(--border) 80%, transparent) 50%, transparent 50.2%),
       linear-gradient(0deg, transparent 49.8%, color-mix(in srgb, var(--border) 80%, transparent) 50%, transparent 50.2%),
-      var(--surface-soft);
-    background-size: 42px 42px;
+      linear-gradient(135deg, hsl(var(--project-hue) 45% 45% / 0.14), transparent 80%), var(--surface-soft);
+    background-size: 42px 42px, 42px 42px, 100% 100%, auto;
     color: var(--text-muted);
     font-family: var(--font-mono);
     font-size: 0.78rem;
   }
+  .repo-card .card-media { aspect-ratio: auto; min-height: 110px; }
+  .repo-language { display: inline-flex; align-items: center; gap: 8px; }
+  .language-dot { width: 10px; height: 10px; border-radius: 50%; background: hsl(var(--project-hue) 55% 48%); }
 
   .repo-date {
     display: grid;
@@ -69,7 +73,7 @@ const updatedDate = formatRepositoryDate(repo.pushed_at);
 
   .repo-date small {
     color: var(--text-muted);
-    font-size: 0.66rem;
+    font-size: 0.75rem;
     font-weight: 600;
     text-transform: uppercase;
   }
@@ -88,7 +92,7 @@ const updatedDate = formatRepositoryDate(repo.pushed_at);
     margin-bottom: 12px;
     color: var(--text-muted);
     font-family: var(--font-mono);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     text-transform: uppercase;
   }
 

@@ -33,10 +33,34 @@ export const prerender = false;
               <option value="resource">资料</option>
             </select>
           </label>
+          <label class="field">
+            <span>类型</span>
+            <select data-field-type><option value="website">网站</option><option value="tool">工具</option><option value="article">文章</option><option value="resource">资料</option><option value="project">作品</option></select>
+          </label>
+          <label class="field">
+            <span>图标地址（可选）</span>
+            <input maxlength="2048" placeholder="https:// 或 /images/…" data-field-icon />
+          </label>
+          <label class="field">
+            <span>标签（逗号分隔，最多 8 个）</span>
+            <input maxlength="327" placeholder="设计, 开发, 文档" data-field-tags />
+          </label>
+          <label class="field">
+            <span>排序（越小越靠前）</span>
+            <input type="number" min="0" max="100000" value="99" data-field-order />
+          </label>
+          <label class="field">
+            <span>状态</span>
+            <select data-field-status><option value="active">可用</option><option value="broken">可能失效</option><option value="archived">归档</option></select>
+          </label>
           <label class="field field--full">
             <span>简介（可选）</span>
             <textarea rows="2" maxlength="500" data-field-description></textarea>
           </label>
+        </div>
+        <div class="check-row">
+          <label><input type="checkbox" data-field-featured />精选推荐</label>
+          <label><input type="checkbox" checked data-field-visible />公开展示</label>
         </div>
         <div class="button-row">
           <button class="button button--primary" type="submit" data-submit>添加网址</button>
@@ -64,6 +88,13 @@ export const prerender = false;
     var fieldUrl = form.querySelector('[data-field-url]');
     var fieldCategory = form.querySelector('[data-field-category]');
     var fieldDescription = form.querySelector('[data-field-description]');
+    var fieldType = form.querySelector('[data-field-type]');
+    var fieldIcon = form.querySelector('[data-field-icon]');
+    var fieldTags = form.querySelector('[data-field-tags]');
+    var fieldOrder = form.querySelector('[data-field-order]');
+    var fieldStatus = form.querySelector('[data-field-status]');
+    var fieldFeatured = form.querySelector('[data-field-featured]');
+    var fieldVisible = form.querySelector('[data-field-visible]');
     var csrfToken = '';
     var links = [];
 
@@ -85,6 +116,13 @@ export const prerender = false;
       fieldUrl.value = '';
       fieldCategory.value = 'favorite';
       fieldDescription.value = '';
+      fieldType.value = 'website';
+      fieldIcon.value = '';
+      fieldTags.value = '';
+      fieldOrder.value = '99';
+      fieldStatus.value = 'active';
+      fieldFeatured.checked = false;
+      fieldVisible.checked = true;
       formTitle.textContent = '添加网址';
       submitButton.textContent = '添加网址';
       cancelButton.hidden = true;
@@ -96,6 +134,13 @@ export const prerender = false;
       fieldUrl.value = link.url;
       fieldCategory.value = link.category;
       fieldDescription.value = link.description || '';
+      fieldType.value = link.linkType || 'website';
+      fieldIcon.value = link.iconUrl || '';
+      fieldTags.value = (link.tags || []).join(', ');
+      fieldOrder.value = String(link.sortOrder ?? 99);
+      fieldStatus.value = link.status || 'active';
+      fieldFeatured.checked = link.featured;
+      fieldVisible.checked = link.visible;
       formTitle.textContent = '编辑网址';
       submitButton.textContent = '保存修改';
       cancelButton.hidden = false;
@@ -124,7 +169,8 @@ export const prerender = false;
         title.textContent = link.title;
         var badge = document.createElement('span');
         badge.className = 'link-badge';
-        badge.textContent = categoryNames[link.category] || link.category;
+        badge.textContent = [categoryNames[link.category] || link.category, link.featured ? '精选' : '',
+          !link.visible ? '隐藏' : '', link.status === 'broken' ? '可能失效' : link.status === 'archived' ? '归档' : ''].filter(Boolean).join(' · ');
         head.appendChild(title);
         head.appendChild(badge);
         var anchor = document.createElement('a');
@@ -190,6 +236,13 @@ export const prerender = false;
         url: fieldUrl.value,
         category: fieldCategory.value,
         description: fieldDescription.value,
+        linkType: fieldType.value,
+        iconUrl: fieldIcon.value,
+        tags: fieldTags.value.split(/[,，]/).map(function (tag) { return tag.trim(); }).filter(Boolean),
+        sortOrder: Number(fieldOrder.value),
+        status: fieldStatus.value,
+        featured: fieldFeatured.checked,
+        visible: fieldVisible.checked,
       };
       var id = fieldId.value;
       submitButton.disabled = true;
@@ -251,6 +304,9 @@ export const prerender = false;
   .field select,
   .field textarea { width: 100%; padding: 0.65rem 0.72rem; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--text); font: inherit; }
   .field textarea { resize: vertical; }
+  .check-row { display: flex; flex-wrap: wrap; gap: 24px; margin-block: 18px; }
+  .check-row label { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
+  .links-list :global(.link-row-head) { flex-wrap: wrap; }
   .field input:focus,
   .field select:focus,
   .field textarea:focus { border-color: var(--focus); outline: 2px solid color-mix(in srgb, var(--focus) 30%, transparent); }
@@ -259,15 +315,16 @@ export const prerender = false;
   .links-message[data-kind='success'] { color: var(--success); }
   .links-list { display: grid; gap: 12px; }
   .links-empty { margin: 0; color: var(--text-muted); }
-  .link-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 20px; }
-  .link-row-main { display: grid; gap: 4px; min-width: 0; }
-  .link-row-head { display: flex; align-items: center; gap: 10px; }
-  .link-badge { padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-muted); font-size: 0.7rem; white-space: nowrap; }
-  .link-row-url { color: var(--text-muted); font-family: var(--font-mono); font-size: 0.75rem; }
-  .link-row-desc { margin: 0; color: var(--text-muted); font-size: 0.85rem; }
-  .link-row-actions { display: flex; flex: 0 0 auto; gap: 8px; }
-  .link-remove:hover { border-color: var(--accent-strong); color: var(--accent-strong); }
+  .links-list :global(.link-row) { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 20px; }
+  .links-list :global(.link-row-main) { display: grid; gap: 4px; min-width: 0; }
+  .links-list :global(.link-row-head) { display: flex; align-items: center; gap: 10px; }
+  .links-list :global(.link-row-head strong) { overflow-wrap: anywhere; }
+  .links-list :global(.link-badge) { padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-muted); font-size: 0.75rem; white-space: nowrap; }
+  .links-list :global(.link-row-url) { color: var(--text-muted); font-family: var(--font-mono); font-size: 0.75rem; overflow-wrap: anywhere; }
+  .links-list :global(.link-row-desc) { margin: 0; color: var(--text-muted); font-size: 0.85rem; overflow-wrap: anywhere; }
+  .links-list :global(.link-row-actions) { display: flex; flex: 0 0 auto; gap: 8px; }
+  .links-list :global(.link-remove:hover) { border-color: var(--accent-strong); color: var(--accent-strong); }
   @media (max-width: 560px) {
-    .link-row { align-items: flex-start; flex-direction: column; }
+    .links-list :global(.link-row) { align-items: flex-start; flex-direction: column; }
   }
 </style>

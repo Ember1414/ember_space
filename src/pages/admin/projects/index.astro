@@ -17,6 +17,16 @@ export const prerender = false;
 
     <p class="admin-message" data-project-message role="status" aria-live="polite">正在验证所有者权限…</p>
 
+    <details class="card project-page-settings" data-page-settings hidden>
+      <summary>项目页标题与介绍</summary>
+      <form data-page-settings-form class="field-grid">
+        <label class="field"><span>语言</span><select name="lang"><option value="zh">中文</option><option value="en">English</option></select></label>
+        <label class="field field--wide"><span>页面标题</span><input name="title" maxlength="100" /></label>
+        <label class="field field--wide"><span>页面介绍</span><textarea name="intro" rows="3" maxlength="1000"></textarea></label>
+        <button class="button button--primary" type="submit">保存页面设置</button>
+      </form>
+    </details>
+
     <section class="card project-form-card" data-project-form-card hidden aria-labelledby="project-form-title">
       <div class="form-head">
         <h2 id="project-form-title" data-form-title>新建项目</h2>
@@ -72,6 +82,31 @@ export const prerender = false;
 
     var csrfToken = '';
     var projects = [];
+    var pageSettings = {};
+    var settingsPanel = root.querySelector('[data-page-settings]');
+    var settingsForm = root.querySelector('[data-page-settings-form]');
+    function showPageSettings() {
+      var settings = pageSettings[settingsForm.elements.lang.value] || {};
+      settingsForm.elements.title.value = settings.title || '';
+      settingsForm.elements.intro.value = settings.intro || '';
+    }
+    settingsForm.elements.lang.addEventListener('change', showPageSettings);
+    settingsForm.addEventListener('submit', async function (event) {
+      event.preventDefault();
+      var button = settingsForm.querySelector('button');
+      button.disabled = true;
+      try {
+        var lang = settingsForm.elements.lang.value;
+        var response = await fetch('/api/projects/settings', { method: 'PUT', credentials: 'include',
+          headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken },
+          body: JSON.stringify({ lang: lang, title: settingsForm.elements.title.value, intro: settingsForm.elements.intro.value }) });
+        var data = await response.json();
+        if (!response.ok) throw new Error(data.error || '页面设置保存失败。');
+        pageSettings[lang] = data.settings;
+        setMessage('页面设置已保存，公开页面即时生效。', 'success');
+      } catch (error) { setMessage(error instanceof Error ? error.message : '页面设置保存失败。', 'error'); }
+      finally { button.disabled = false; }
+    });
     var fields = {};
     root.querySelectorAll('[data-field]').forEach(function (field) { fields[field.dataset.field] = field; });
 
@@ -84,7 +119,7 @@ export const prerender = false;
     function setValue(name, next) { if (fields[name]) fields[name].value = next == null ? '' : String(next); }
     function setChecked(name, next) { if (fields[name]) fields[name].checked = Boolean(next); }
     function arrayText(value) { return Array.isArray(value) ? value.join('\n') : ''; }
-    function parseArray(value) { return String(value || '').split(/[\n,]/).map(function (item) { return item.trim(); }).filter(Boolean); }
+    function parseArray(value) { return String(value || '').split(/[\n,，]/).map(function (item) { return item.trim(); }).filter(Boolean); }
     function date(value) { if (!value) return '—'; return String(value).slice(0, 10); }
 
     function resetForm() {
@@ -103,7 +138,7 @@ export const prerender = false;
       setValue('lang', project.lang); setValue('year', project.year); setValue('projectType', project.projectType); setValue('status', project.status);
       setValue('summary', project.summary); setValue('role', project.role); setValue('sortOrder', project.sortOrder); setValue('body', project.body);
       setValue('cover', project.cover); setValue('coverAlt', project.coverAlt); setValue('repoUrl', project.repoUrl); setValue('demoUrl', project.demoUrl);
-      setValue('docsUrl', project.docsUrl); setValue('tags', arrayText(project.tags)); setValue('highlights', arrayText(project.highlights));
+      setValue('docsUrl', project.docsUrl); setValue('tags', Array.isArray(project.tags) ? project.tags.join(', ') : ''); setValue('highlights', arrayText(project.highlights));
       setChecked('featured', project.featured); setChecked('visible', project.visible);
       formTitle.textContent = '编辑项目'; saveButton.textContent = '保存修改'; cancelButton.hidden = false;
       formCard.hidden = false; formCard.scrollIntoView({ block: 'start', behavior: 'smooth' }); fields.name.focus();
@@ -117,7 +152,7 @@ export const prerender = false;
         var main = document.createElement('div'); main.className = 'project-row-main';
         var heading = document.createElement('div'); heading.className = 'project-row-heading';
         var title = document.createElement('strong'); title.textContent = project.name;
-        var badge = document.createElement('span'); badge.className = 'project-badge'; badge.textContent = project.featured ? '精选' : (project.visible ? '公开' : '隐藏');
+        var badge = document.createElement('span'); badge.className = 'project-badge'; badge.textContent = [project.featured ? '精选' : '', project.visible ? '公开' : '隐藏'].filter(Boolean).join(' · ');
         heading.appendChild(title); heading.appendChild(badge); main.appendChild(heading);
         var meta = document.createElement('p'); meta.className = 'project-row-meta'; meta.textContent = `${project.lang === 'en' ? 'EN' : 'ZH'} · ${project.status || '未设置状态'} · ${date(project.updatedAt)}`; main.appendChild(meta);
         var summary = document.createElement('p'); summary.className = 'project-row-summary'; summary.textContent = project.summary; main.appendChild(summary);
@@ -173,7 +208,12 @@ export const prerender = false;
         var me = await meResponse.json();
         csrfToken = typeof me.csrfToken === 'string' ? me.csrfToken : '';
         if (me.user && me.user.role !== 'owner') { setMessage('只有所有者可以管理项目。', 'error'); newButton.hidden = true; return; }
-        await load(); setMessage('已加载项目列表。');
+        await load();
+        var settingsResponse = await fetch('/api/projects/settings', { credentials: 'include' });
+        if (!settingsResponse.ok) throw new Error('页面设置读取失败。');
+        pageSettings = await settingsResponse.json();
+        showPageSettings(); settingsPanel.hidden = false;
+        setMessage('已加载项目列表。');
       } catch (error) { setMessage(error instanceof Error ? error.message : '项目列表读取失败，请刷新重试。', 'error'); }
     })();
   })();
@@ -181,6 +221,9 @@ export const prerender = false;
 
 <style>
   .projects-admin { display: grid; gap: 24px; }
+  .project-page-settings { padding: 24px; }
+  .project-page-settings summary { cursor: pointer; min-height: 44px; font-weight: 700; }
+  .project-page-settings form { margin-top: 16px; }
   .admin-page-head { display: flex; align-items: end; justify-content: space-between; gap: 24px; }
   .admin-page-head .page-title { margin: 0; }
   .admin-sub { max-width: 66ch; margin: 8px 0 0; color: var(--text-muted); }
@@ -201,12 +244,12 @@ export const prerender = false;
   .check-label { display: inline-flex; align-items: center; gap: 8px; color: var(--text-soft); font-weight: 700; }
   .project-list { display: grid; gap: 12px; }
   .project-empty { margin: 0; color: var(--text-muted); }
-  .project-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 18px 20px; }
-  .project-row-main { display: grid; min-width: 0; gap: 4px; }
-  .project-row-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-  .project-row-heading strong { font-size: 1.05rem; }
-  .project-badge { padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-muted); font-size: 0.7rem; white-space: nowrap; }
-  .project-row-meta, .project-row-summary { margin: 0; color: var(--text-muted); font-size: 0.84rem; }
-  .project-row-actions { display: flex; flex: 0 0 auto; gap: 8px; }
-  @media (max-width: 760px) { .admin-page-head, .project-row { align-items: flex-start; flex-direction: column; } .field-grid { grid-template-columns: 1fr; } .field--wide { grid-column: auto; } .project-row-actions { width: 100%; } .project-row-actions .button { flex: 1; } }
+  .project-list :global(.project-row) { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 18px 20px; }
+  .project-list :global(.project-row-main) { display: grid; min-width: 0; gap: 4px; }
+  .project-list :global(.project-row-heading) { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+  .project-list :global(.project-row-heading strong) { font-size: 1.05rem; overflow-wrap: anywhere; }
+  .project-list :global(.project-badge) { padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-muted); font-size: 0.75rem; white-space: nowrap; }
+  .project-list :global(.project-row-meta), .project-list :global(.project-row-summary) { margin: 0; color: var(--text-muted); font-size: 0.84rem; overflow-wrap: anywhere; }
+  .project-list :global(.project-row-actions) { display: flex; flex: 0 0 auto; gap: 8px; }
+  @media (max-width: 760px) { .admin-page-head, .project-list :global(.project-row) { align-items: flex-start; flex-direction: column; } .field-grid { grid-template-columns: 1fr; } .field--wide { grid-column: auto; } .project-list :global(.project-row-actions) { width: 100%; } .project-list :global(.project-row-actions .button) { flex: 1; } }
 </style>

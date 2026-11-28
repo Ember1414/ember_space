@@ -370,6 +370,8 @@ async function runSmoke(baseUrl, fixture) {
   await check('project management is owner-only and owner changes are public immediately', async () => {
     const editorList = await request(baseUrl, '/api/projects', { cookie: editor.cookie });
     expectStatus(editorList, 403, 'editor project listing');
+    expectStatus(await request(baseUrl, '/admin/projects/', { cookie: editor.cookie }), 403, 'editor project admin page');
+    expectStatus(await request(baseUrl, '/admin/projects/'), 401, 'anonymous project admin page');
 
     const created = await request(baseUrl, '/api/projects', {
       method: 'POST',
@@ -438,6 +440,25 @@ async function runSmoke(baseUrl, fixture) {
     expectStatus(updatedDetail, 200, 'updated project public detail');
     assert.ok(updatedDetail.text.includes('Updated smoke project summary'), 'Updated project summary is absent from the public page.');
 
+    const projectIndex = await request(baseUrl, '/projects/?q=Smoke&type=Test');
+    expectStatus(projectIndex, 200, 'updated project index');
+    assert.ok(projectIndex.text.includes('Updated smoke project summary'), 'Updated project missing from project index.');
+    const projectHome = await request(baseUrl, '/');
+    assert.ok(projectHome.text.includes(`${fixture.projectName} Updated`), 'Featured project missing from homepage.');
+    const staleProject = await request(baseUrl, `/api/projects/${state.projectId}`, {
+      method: 'PATCH', cookie: owner.cookie, csrf: owner.csrf,
+      json: { name: 'Stale project', expectedVersion: state.projectVersion - 1 },
+    });
+    expectStatus(staleProject, 409, 'stale project edit');
+    const english = await request(baseUrl, `/api/projects/${state.projectId}`, {
+      method: 'PATCH', cookie: owner.cookie, csrf: owner.csrf,
+      json: { lang: 'en', expectedVersion: state.projectVersion },
+    });
+    expectStatus(english, 200, 'English project update');
+    state.projectVersion = english.data.project.version;
+    const englishDetail = await request(baseUrl, `/en/projects/${fixture.projectSlug}/`);
+    expectStatus(englishDetail, 200, 'English project without a cover');
+
     const hidden = await request(baseUrl, `/api/projects/${state.projectId}`, {
       method: 'DELETE',
       cookie: owner.cookie,
@@ -445,8 +466,42 @@ async function runSmoke(baseUrl, fixture) {
       json: { expectedVersion: state.projectVersion },
     });
     expectStatus(hidden, 200, 'owner project hide');
-    const hiddenDetail = await request(baseUrl, `/projects/${fixture.projectSlug}/?smoke=${fixture.runId}`);
+    const hiddenDetail = await request(baseUrl, `/en/projects/${fixture.projectSlug}/?smoke=${fixture.runId}`);
     expectStatus(hiddenDetail, 404, 'hidden project public detail');
+
+    const catalog = await request(baseUrl, '/api/projects', { cookie: owner.cookie });
+    const seeded = catalog.data.projects.find((project) => project.slug === 'ember-space');
+    const hideSeeded = await request(baseUrl, `/api/projects/${seeded.id}`, {
+      method: 'DELETE', cookie: owner.cookie, csrf: owner.csrf, json: { expectedVersion: seeded.version },
+    });
+    expectStatus(hideSeeded, 200, 'hiding a migrated Markdown project');
+    expectStatus(await request(baseUrl, '/projects/ember-space/'), 404, 'hidden project must not revive from Markdown');
+    const hiddenIndex = await request(baseUrl, '/projects/');
+    assert.ok(!hiddenIndex.text.includes('https://github.com/Ember1414/ember_space'), 'Hidden project revived as an automatic repository.');
+    const restoreSeeded = await request(baseUrl, `/api/projects/${seeded.id}`, {
+      method: 'PATCH', cookie: owner.cookie, csrf: owner.csrf,
+      json: { visible: true, expectedVersion: seeded.version + 1 },
+    });
+    expectStatus(restoreSeeded, 200, 'restore migrated project');
+  });
+
+  await check('only the owner can edit bilingual project page introductions', async () => {
+    expectStatus(await request(baseUrl, '/api/projects/settings', { cookie: editor.cookie }), 403, 'editor project settings read');
+    const original = await request(baseUrl, '/api/projects/settings', { cookie: owner.cookie });
+    expectStatus(original, 200, 'owner project settings read');
+    for (const lang of ['zh', 'en']) {
+      const text = `Project introduction ${fixture.runId} ${lang}`;
+      const saved = await request(baseUrl, '/api/projects/settings', {
+        method: 'PUT', cookie: owner.cookie, csrf: owner.csrf, json: { lang, title: `Projects ${lang}`, intro: text },
+      });
+      expectStatus(saved, 200, 'save project page introduction');
+      const page = await request(baseUrl, `${lang === 'en' ? '/en' : ''}/projects/`);
+      expectStatus(page, 200, 'project page custom introduction');
+      assert.ok(page.text.includes(text), 'Custom introduction did not update immediately.');
+      await request(baseUrl, '/api/projects/settings', {
+        method: 'PUT', cookie: owner.cookie, csrf: owner.csrf, json: { lang, ...original.data[lang] },
+      });
+    }
   });
 
   await check('editor cannot use owner-only member or invitation APIs', async () => {
@@ -460,6 +515,44 @@ async function runSmoke(baseUrl, fixture) {
       json: { email: fixture.unauthorizedInviteEmail, expiresIn: 3600 },
     });
     expectStatus(invite, 403, 'editor invitation creation');
+  });
+
+  await check('editors manage rich links and visibility filters update both languages immediately', async () => {
+    const unauthenticated = await request(baseUrl, '/api/links');
+    expectStatus(unauthenticated, 401, 'unauthenticated link listing');
+    const created = await request(baseUrl, '/api/links', {
+      method: 'POST', cookie: editor.cookie, csrf: editor.csrf,
+      json: { title: fixture.linkTitle, url: 'https://example.test/docs', description: 'Smoke resource description',
+        category: 'resource', iconUrl: '/favicon.svg', linkType: 'resource', tags: ['SmokeDocs'],
+        featured: true, sortOrder: 0, visible: true, status: 'active' },
+    });
+    expectStatus(created, 201, 'editor rich link creation');
+    const id = created.data.id;
+    for (const base of ['', '/en']) {
+      const page = await request(baseUrl, `${base}/links/?tag=SmokeDocs&type=resource&featured=1`);
+      expectStatus(page, 200, 'filtered rich link page');
+      assert.ok(page.text.includes(fixture.linkTitle), 'Visible link missing from filtered page.');
+      assert.ok(page.text.includes('link-list--resource'), 'Resources must use the compact layout.');
+      const unmatched = await request(baseUrl, `${base}/links/?tag=UnmatchedSmokeTag`);
+      assert.ok(!unmatched.text.includes(fixture.linkTitle), 'Tag filter returned an unrelated link.');
+    }
+    const noCsrf = await request(baseUrl, `/api/links/${id}`, { method: 'PATCH', cookie: editor.cookie, json: { visible: false } });
+    expectStatus(noCsrf, 403, 'link mutation CSRF protection');
+    const hidden = await request(baseUrl, `/api/links/${id}`, {
+      method: 'PATCH', cookie: editor.cookie, csrf: editor.csrf, json: { visible: false },
+    });
+    expectStatus(hidden, 200, 'editor link hide');
+    assert.deepEqual(hidden.data.link.tags, ['SmokeDocs'], 'Partial updates must preserve existing metadata.');
+    const publicPage = await request(baseUrl, '/links/');
+    assert.ok(!publicPage.text.includes(fixture.linkTitle), 'Hidden link leaked to the public page.');
+    const archived = await request(baseUrl, `/api/links/${id}`, {
+      method: 'PATCH', cookie: owner.cookie, csrf: owner.csrf, json: { visible: true, status: 'archived' },
+    });
+    expectStatus(archived, 200, 'owner link archive');
+    const archivedPage = await request(baseUrl, '/en/links/');
+    assert.ok(!archivedPage.text.includes(fixture.linkTitle), 'Archived link leaked to the public page.');
+    const removed = await request(baseUrl, `/api/links/${id}`, { method: 'DELETE', cookie: editor.cookie, csrf: editor.csrf });
+    expectStatus(removed, 200, 'editor link deletion');
   });
 
   await check('post API rejects non-canonical publication timestamps', async () => {
@@ -802,6 +895,8 @@ DELETE FROM sessions WHERE user_id IN (
   SELECT id FROM users WHERE email IN (${sqlString(fixture.ownerEmail)}, ${sqlString(fixture.editorEmail)})
 );
 DELETE FROM posts WHERE slug IN (${sqlString(fixture.editorPostSlug)}, ${sqlString(fixture.ownerPostSlug)}, ${sqlString(`editor-temp-${fixture.runId}`)});
+DELETE FROM projects WHERE slug = ${sqlString(fixture.projectSlug)};
+DELETE FROM links WHERE title = ${sqlString(fixture.linkTitle)};
 DELETE FROM invites
 WHERE invited_email IN (${sqlString(fixture.editorEmail)}, ${sqlString(fixture.unauthorizedInviteEmail)})
    OR created_by IN (
@@ -855,6 +950,7 @@ async function main() {
     editorPassword: `Editor-${randomSecret(18)}!1a`,
     projectSlug: `smoke-project-${runId}`,
     projectName: `Smoke Project ${runId}`,
+    linkTitle: `Smoke Link ${runId}`,
     editorPostSlug: `smoke-${runId}-editor-post`,
     editorPostTitle: `Smoke published post ${runId}`,
     ownerPostSlug: `smoke-${runId}-owner-post`,

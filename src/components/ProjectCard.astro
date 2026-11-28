@@ -3,6 +3,7 @@ import { ArrowRight, ArrowUpRight, Github, Star } from 'lucide-astro';
 import { t, type Lang } from '../i18n/ui';
 import { formatRepositoryDate } from '../lib/github';
 import type { ProjectRecord } from '../lib/projects';
+import { projectHue } from '../lib/project-visual';
 
 interface Props {
   project: ProjectRecord;
@@ -18,7 +19,7 @@ const updatedDate = formatRepositoryDate(updatedAt);
 const dateLabel = updatedDate ?? String(project.year);
 ---
 
-<article class="card project-card">
+<article class="card project-card" style={`--project-hue:${projectHue(project.repoUrl ?? project.slug)}`}>
   {project.cover ? (
     <div class="card-media">
       <img src={project.cover} alt={project.coverAlt ?? ''} loading="lazy" />
@@ -29,7 +30,8 @@ const dateLabel = updatedDate ?? String(project.year);
         <small>{updatedDate ? (lang === 'zh' ? '更新于' : 'Updated') : (lang === 'zh' ? '年份' : 'Year')}</small>
         {updatedAt && updatedDate ? <time datetime={updatedAt}>{dateLabel}</time> : <span>{dateLabel}</span>}
       </span>
-      <span aria-hidden="true">{project.tags[0] ?? 'BUILD'}</span>
+      <span class="project-monogram" aria-hidden="true">{project.name.slice(0, 2).toUpperCase()}</span>
+      <span class="project-type">{project.projectType || project.tags[0] || 'BUILD'}</span>
     </div>
   )}
   <div class="card-body">
@@ -58,6 +60,7 @@ const dateLabel = updatedDate ?? String(project.year);
 
 <style>
   .project-fallback {
+    position: relative;
     display: flex;
     align-items: flex-end;
     justify-content: space-between;
@@ -65,12 +68,14 @@ const dateLabel = updatedDate ?? String(project.year);
     background:
       linear-gradient(90deg, transparent 49.8%, color-mix(in srgb, var(--border) 80%, transparent) 50%, transparent 50.2%),
       linear-gradient(0deg, transparent 49.8%, color-mix(in srgb, var(--border) 80%, transparent) 50%, transparent 50.2%),
-      var(--surface-soft);
-    background-size: 42px 42px;
+      linear-gradient(135deg, hsl(var(--project-hue) 45% 45% / 0.15), transparent 80%), var(--surface-soft);
+    background-size: 42px 42px, 42px 42px, 100% 100%, auto;
     color: var(--text-muted);
     font-family: var(--font-mono);
     font-size: 0.78rem;
   }
+  .project-monogram { position: absolute; top: 8%; right: 6%; color: hsl(var(--project-hue) 50% 45% / 0.2); font: 800 clamp(3rem, 7vw, 6rem)/1 var(--font-mono); letter-spacing: -0.08em; }
+  .project-type { position: relative; z-index: 1; font-weight: 700; }
 
   .project-fallback-date {
     display: grid;
@@ -84,7 +89,7 @@ const dateLabel = updatedDate ?? String(project.year);
 
   .project-fallback-date small {
     color: var(--text-muted);
-    font-size: 0.66rem;
+    font-size: 0.75rem;
     font-weight: 600;
     text-transform: uppercase;
   }
@@ -97,7 +102,7 @@ const dateLabel = updatedDate ?? String(project.year);
     margin-bottom: 12px;
     color: var(--text-muted);
     font-family: var(--font-mono);
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     text-transform: uppercase;
   }
 

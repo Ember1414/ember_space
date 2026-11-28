@@ -20,23 +20,18 @@ const { lang, posts } = Astro.props;
 const base = lang === 'en' ? '/en' : '';
 const projectEntries = (await getCollection('projects', ({ data }) => data.lang === lang)).sort((a, b) => a.data.order - b.data.order || b.data.year - a.data.year);
 const db = runtimeEnv(Astro.locals)?.DB;
-const projects = db ? await getAllProjects(db, lang) : projectEntries.map(projectFromCollection);
+const allProjects = db ? await getAllProjects(db, lang, true) : projectEntries.map(projectFromCollection);
+const projects = allProjects.filter((project) => project.visible);
 const featuredPost = posts.find((post) => post.featured) ?? posts[0];
 const latest = posts.filter((post) => post.slug !== featuredPost?.slug).slice(0, 4);
-const featuredProject = projects.find((project) => project.featured) ?? projects[0];
+const featuredProject = projects.find((project) => project.featured);
 const emptyText = lang === 'zh' ? '这里会展示经过整理的工程笔记与实践记录。' : 'No published English post is available yet.';
 const tagCount = new Set(posts.flatMap((post) => post.tags)).size;
 const establishedMs = Date.parse(SITE.established);
 const siteDays = Number.isFinite(establishedMs) ? Math.max(1, Math.floor((Date.now() - establishedMs) / 86_400_000) + 1) : 0;
 // 收录项目数 = 项目页实际展示数：GitHub 仓库（构建期缓存）+ 未被仓库覆盖的策划条目，按仓库地址去重
-const repoKeys = new Set(
-  reposCache.map((repo) => repositoryUrlKey(repo.html_url) ?? '').filter(Boolean),
-);
-const curatedOnly = projects.filter((project) => {
-  const key = repositoryUrlKey(project.repoUrl) ?? '';
-  return !key || !repoKeys.has(key);
-}).length;
-const projectTotal = repoKeys.size + curatedOnly;
+const curatedRepoKeys = new Set(allProjects.map((project) => repositoryUrlKey(project.repoUrl)));
+const projectTotal = projects.length + reposCache.filter((repo) => !curatedRepoKeys.has(repositoryUrlKey(repo.html_url))).length;
 const stats = [
   { value: String(posts.length), label: lang === 'zh' ? '已发布文章' : 'Posts published' },
   { value: String(tagCount), label: lang === 'zh' ? '主题标签' : 'Topics' },

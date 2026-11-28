@@ -147,7 +147,7 @@ function optionalUrl(value: unknown, max: number, label: string): { ok: true; va
   if (value === undefined || value === null || value === '') return { ok: true, value: null };
   const text = normalizedText(value, max);
   if (text === null) return { ok: false, error: `${label}格式无效或超过 ${max} 个字符。` };
-  if (text.startsWith('/')) return { ok: true, value: text };
+  if (text.startsWith('/') && !text.startsWith('//') && !text.includes('\\')) return { ok: true, value: text };
   try {
     const url = new URL(text);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('protocol');
