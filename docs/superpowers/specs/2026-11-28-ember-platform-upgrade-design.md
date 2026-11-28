@@ -46,6 +46,7 @@
 - `name`
 - `summary`
 - `description`
+- `body`（项目详情 Markdown）
 - `cover`
 - `cover_alt`
 - `repo_url`
